@@ -46,11 +46,19 @@ a valid call:
   values, `luparm(6)` in 0–3) and throw `std::invalid_argument` on a violation.
   Errors that LUSOL reports through `inform` are still reported through
   `inform`.
+* `lu1fac` returns `inform = 11` (a code LUSOL does not use) when an entry
+  `a(l)`, `l <= nelem`, is NaN or Inf, before touching the entries.
 * On the internal "fatal error" path of `lu7rnk`, the reference's f90 version
   stops the program; the port returns `inform = 1`, as the reference's f77
   version of the same routine does.
 
 ## Interface
+
+**The current interface is temporary and will change.** It mirrors LUSOL's
+routine-level C interface so the port can be checked against the reference
+bit for bit. A later version will use 0-based indexing and a conventional C++
+interface (named settings and statistics, an object that owns and grows its
+storage, status enums) in place of the arrays and `luparm`/`parmlu` below.
 
 `#include <lusol/lusol.hpp>`. Each function has the arguments of the LUSOL
 routine of the same name, as exported by the reference's C interface
