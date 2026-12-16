@@ -20,7 +20,8 @@ using std::min;
 // as column jadd of U.  We know that U does not yet have any nonzeros
 // in column jadd.
 // inform = 0 if successful, = 7 if not enough storage.
-// klast is the last position k such that v(p(k)) was nonzero; vnorm
+// klast is the last position k such that v[p[k]] was nonzero (-1 if
+// there is none); vnorm
 // is the sum of |v(i)| over those entries.
 void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
@@ -35,40 +36,40 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
 
   small = parmlu[2];
   vnorm = kZero;
-  klast = 0;
+  klast = -1;
 
-  for (k = 1; k <= nrank; ++k) {
-    i = p[k - 1];
-    if (abs(v[i - 1]) <= small) continue;
+  for (k = 0; k < nrank; ++k) {
+    i = p[k];
+    if (abs(v[i]) <= small) continue;
     klast = k;
-    vnorm = vnorm + abs(v[i - 1]);
-    leni = lenr[i - 1];
+    vnorm = vnorm + abs(v[i]);
+    leni = lenr[i];
 
     // Compress row file if necessary.
     minfre = leni + 1;
-    nfree = lena - lenL - lrow;
+    nfree = lena - lenL - (lrow + 1);
     if (nfree < minfre) {
-      lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
-      nfree = lena - lenL - lrow;
+      lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+      nfree = lena - lenL - (lrow + 1);
       if (nfree < minfre) goto L970;
     }
 
     // Move row i to the end of the row file,
     // unless it is already there.
     // No need to move if there is a gap already.
-    if (leni == 0) locr[i - 1] = lrow + 1;
-    lr1 = locr[i - 1];
+    if (leni == 0) locr[i] = lrow + 1;
+    lr1 = locr[i];
     lr2 = lr1 + leni - 1;
     if (lr2 == lrow) goto L150;
-    if (indr[lr2] == 0) goto L180;
-    locr[i - 1] = lrow + 1;
+    if (indr[lr2 + 1] == -1) goto L180;
+    locr[i] = lrow + 1;
 
     for (l = lr1; l <= lr2; ++l) {
       lrow = lrow + 1;
-      a[lrow - 1] = a[l - 1];
-      j = indr[l - 1];
-      indr[l - 1] = 0;
-      indr[lrow - 1] = j;
+      a[lrow] = a[l];
+      j = indr[l];
+      indr[l] = -1;
+      indr[lrow] = j;
     }
 
   L150:
@@ -78,9 +79,9 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
     // Add the element of v.
   L180:
     lr2 = lr2 + 1;
-    a[lr2 - 1] = v[i - 1];
-    indr[lr2 - 1] = jadd;
-    lenr[i - 1] = leni + 1;
+    a[lr2] = v[i];
+    indr[lr2] = jadd;
+    lenr[i] = leni + 1;
     lenU = lenU + 1;
   }
 
@@ -96,31 +97,32 @@ L970:
 // Port of lusol.f90: lu7cyc.
 // lu7cyc performs a cyclic permutation on the row or column ordering
 // stored in p, moving entry kfirst down to klast.
-// If kfirst .ge. klast, lu7cyc should not be called.
-// Sometimes klast = 0 and nothing should happen.
+// If kfirst >= klast, lu7cyc should not be called.
+// Sometimes klast = -1 and nothing should happen.
 void lu7cyc(Index kfirst, Index klast, Index* __restrict p) {
   Index ifirst = 0, k = 0;
 
   if (kfirst < klast) {
-    ifirst = p[kfirst - 1];
+    ifirst = p[kfirst];
 
     for (k = kfirst; k <= klast - 1; ++k) {
-      p[k - 1] = p[k];
+      p[k] = p[k + 1];
     }
 
-    p[klast - 1] = ifirst;
+    p[klast] = ifirst;
   }
 }
 
 // Port of lusol.f90: lu7elm.
 // lu7elm  eliminates the subdiagonal elements of a vector  v(*),  where
 // L*v = y for some vector y.
-// If  jelm > 0,  y  has just become column  jelm  of the matrix  A.
+// If  jelm >= 0,  y  has just become column  jelm  of the matrix  A.
 // lu7elm  should not be called unless  m  is greater than  nrank.
 //
 // inform = 0 if y contained no subdiagonal nonzeros to eliminate.
 // inform = 1 if y contained at least one nontrivial subdiagonal,
-//            so nrank + 1 must be the new rank.
+//            so nrank + 1 must be the new rank (the new pivot is at
+//            position nrank).
 // inform = 7 if there is insufficient storage.
 void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index lenU,
@@ -138,70 +140,70 @@ void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena
   double small = 0, vi = 0, vmax = 0;
 
   small = parmlu[2];
-  nrank1 = nrank + 1;
+  nrank1 = nrank;  // first position beyond the rank
   diag = kZero;
 
   // Compress row file if necessary.
   minfre = m - nrank;
-  nfree = lena - lenL - lrow;
+  nfree = lena - lenL - (lrow + 1);
   if (nfree < minfre) {
-    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
-    nfree = lena - lenL - lrow;
+    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    nfree = lena - lenL - (lrow + 1);
     if (nfree < minfre) goto L970;
   }
 
   // Pack the subdiagonals of v into L, and find the largest.
   vmax = kZero;
-  kmax = 0;
-  l = lena - lenL + 1;
+  kmax = -1;
+  l = lena - lenL;  // first position of the L file
 
-  for (k = nrank1; k <= m; ++k) {
-    i = p[k - 1];
-    vi = abs(v[i - 1]);
+  for (k = nrank1; k < m; ++k) {
+    i = p[k];
+    vi = abs(v[i]);
     if (vi <= small) continue;
     l = l - 1;
-    a[l - 1] = v[i - 1];
-    indc[l - 1] = i;
+    a[l] = v[i];
+    indc[l] = i;
     if (vmax >= vi) continue;
     vmax = vi;
     kmax = k;
     lmax = l;
   }
 
-  if (kmax == 0) goto L900;
+  if (kmax == -1) goto L900;
 
   // ------------------------------------------------------------------
   // Remove  vmax  by overwriting it with the last packed  v(i).
   // Then set the multipliers in  L  for the other elements.
   // ------------------------------------------------------------------
-  imax = p[kmax - 1];
-  vmax = a[lmax - 1];
-  a[lmax - 1] = a[l - 1];
-  indc[lmax - 1] = indc[l - 1];
+  imax = p[kmax];
+  vmax = a[lmax];
+  a[lmax] = a[l];
+  indc[lmax] = indc[l];
   l1 = l + 1;
-  l2 = lena - lenL;
+  l2 = lena - lenL - 1;
   lenL = lenL + (l2 - l);
 
   for (l = l1; l <= l2; ++l) {
-    a[l - 1] = -a[l - 1] / vmax;
-    indr[l - 1] = imax;
+    a[l] = -a[l] / vmax;
+    indr[l] = imax;
   }
 
-  // Move the row containing vmax to pivotal position nrank + 1.
-  p[kmax - 1] = p[nrank1 - 1];
-  p[nrank1 - 1] = imax;
+  // Move the row containing vmax to pivotal position nrank.
+  p[kmax] = p[nrank1];
+  p[nrank1] = imax;
   diag = vmax;
 
   // ------------------------------------------------------------------
-  // If jelm is positive, insert  vmax  into a new row of  U.
+  // If jelm >= 0, insert  vmax  into a new row of  U.
   // This is now the only subdiagonal element.
   // ------------------------------------------------------------------
-  if (jelm > 0) {
+  if (jelm >= 0) {
     lrow = lrow + 1;
-    locr[imax - 1] = lrow;
-    lenr[imax - 1] = 1;
-    a[lrow - 1] = vmax;
-    indr[lrow - 1] = jelm;
+    locr[imax] = lrow;
+    lenr[imax] = 1;
+    a[lrow] = vmax;
+    indr[lrow] = jelm;
   }
 
   inform = 1;
@@ -228,12 +230,12 @@ L970:
 // kfirst  is such that row p(kfirst) is the first row involved
 // in eliminating row  iw.  (Hence,  kfirst  marks the first nonzero
 // in row  iw  in pivotal order.)  If  kfirst  is unknown it may be
-// input as  1.
+// input as  0.
 //
 // klast   is such that row p(klast) is the row being eliminated.
 // klast   is not altered.
 //
-// lu7for  should be called only if  kfirst .le. klast.
+// lu7for  should be called only if  kfirst <= klast.
 // If  kfirst = klast,  there are no nonzeros to eliminate, but the
 // diagonal element of row p(klast) may need to be moved to the
 // front of the row.
@@ -243,7 +245,7 @@ L970:
 //        = 1  if row  iw  is zero or there is no diagonal in it.
 //        = 7  if there is not enough storage to finish the update.
 //
-// On a successful exit (inform le 1),  locc(*)  will be zero.
+// On a successful exit (inform <= 1),  locc[*]  will be -1 (unmarked).
 void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, double* __restrict a, Index* __restrict indc,
@@ -266,45 +268,45 @@ void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena,
 
   // We come back here from below if a row interchange is performed.
 L100:
-  iw = p[klast - 1];
-  lenw = lenr[iw - 1];
+  iw = p[klast];
+  lenw = lenr[iw];
   if (lenw == 0) goto L910;
-  lw1 = locr[iw - 1];
+  lw1 = locr[iw];
   lw2 = lw1 + lenw - 1;
-  jfirst = q[kbegin - 1];
+  jfirst = q[kbegin];
   if (kbegin >= klast) goto L700;
 
   // Make sure there is room at the end of the row file
   // in case row  iw  is moved there and fills in completely.
   minfre = n + 1;
-  nfree = lena - lenL - lrow;
+  nfree = lena - lenL - (lrow + 1);
   if (nfree < minfre) {
-    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
-    lw1 = locr[iw - 1];
+    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    lw1 = locr[iw];
     lw2 = lw1 + lenw - 1;
-    nfree = lena - lenL - lrow;
+    nfree = lena - lenL - (lrow + 1);
     if (nfree < minfre) goto L970;
   }
 
   // Set markers on row  iw.
   for (l = lw1; l <= lw2; ++l) {
-    j = indr[l - 1];
-    locc[j - 1] = l;
+    j = indr[l];
+    locc[j] = l;
   }
 
   // ==================================================================
   // Main elimination loop.
   // ==================================================================
   kstart = kbegin;
-  kstop = min(klast, n);
+  kstop = min(klast, n - 1);
 
   for (k = kstart; k <= kstop; ++k) {
-    jfirst = q[k - 1];
-    lfirst = locc[jfirst - 1];
-    if (lfirst == 0) goto L490;
+    jfirst = q[k];
+    lfirst = locc[jfirst];
+    if (lfirst == -1) goto L490;
 
     // Row  iw  has its first element in column  jfirst.
-    wj = a[lfirst - 1];
+    wj = a[lfirst];
     if (k == klast) goto L490;
 
     // ---------------------------------------------------------------
@@ -313,13 +315,13 @@ L100:
     // However, we may wish to interchange the rows instead,
     // to preserve stability and/or sparsity.
     // ---------------------------------------------------------------
-    iv = p[k - 1];
-    lenv = lenr[iv - 1];
-    lv1 = locr[iv - 1];
+    iv = p[k];
+    lenv = lenr[iv];
+    lv1 = locr[iv];
     vj = kZero;
     if (lenv == 0) goto L150;
-    if (indr[lv1 - 1] != jfirst) goto L150;
-    vj = a[lv1 - 1];
+    if (indr[lv1] != jfirst) goto L150;
+    vj = a[lv1];
     if (swappd) goto L200;
     if (Ltol * abs(wj) < abs(vj)) goto L200;
     if (Ltol * abs(vj) < abs(wj)) goto L150;
@@ -329,8 +331,8 @@ L100:
     // Interchange rows  iv  and  iw.
     // ---------------------------------------------------------------
   L150:
-    p[klast - 1] = iv;
-    p[k - 1] = iw;
+    p[klast] = iv;
+    p[k] = iw;
     kbegin = k;
     swappd = true;
     goto L600;
@@ -340,12 +342,12 @@ L100:
     // by overwriting it with the last element.
     // ---------------------------------------------------------------
   L200:
-    a[lfirst - 1] = a[lw2 - 1];
-    jlast = indr[lw2 - 1];
-    indr[lfirst - 1] = jlast;
-    indr[lw2 - 1] = 0;
-    locc[jlast - 1] = lfirst;
-    locc[jfirst - 1] = 0;
+    a[lfirst] = a[lw2];
+    jlast = indr[lw2];
+    indr[lfirst] = jlast;
+    indr[lw2] = -1;
+    locc[jlast] = lfirst;
+    locc[jfirst] = -1;
     lenw = lenw - 1;
     lenU = lenU - 1;
     if (lrow == lw2) lrow = lrow - 1;
@@ -356,10 +358,10 @@ L100:
     // ---------------------------------------------------------------
     if (abs(wj) <= small) goto L490;
     amult = -wj / vj;
-    l = lena - lenL;
-    a[l - 1] = amult;
-    indr[l - 1] = iv;
-    indc[l - 1] = iw;
+    l = lena - lenL - 1;
+    a[l] = amult;
+    indr[l] = iv;
+    indc[l] = iw;
     lenL = lenL + 1;
 
     // ---------------------------------------------------------------
@@ -375,7 +377,7 @@ L100:
     // trim lrow so fill-in cannot pass lrow unnoticed. (lusol.f90 tests
     // only indr(lw2+1) in the loop below, which can lie beyond lrow when
     // the file ends in free slots, e.g. those lu1rec leaves for empty rows.)
-    while (lrow > lw2 && indr[lrow - 1] == 0) lrow = lrow - 1;
+    while (lrow > lw2 && indr[lrow] == -1) lrow = lrow - 1;
     if (lw2 == lrow) goto L400;
 
     // ...............................................................
@@ -383,31 +385,31 @@ L100:
     // fill-in occurs enough to bump into the next row.
     // ...............................................................
     for (lv = lv2; lv <= lv3; ++lv) {
-      jv = indr[lv - 1];
-      lw = locc[jv - 1];
+      jv = indr[lv];
+      lw = locc[jv];
 
-      if (lw > 0) {  // No fill-in.
-        a[lw - 1] = a[lw - 1] + amult * a[lv - 1];
-        if (abs(a[lw - 1]) <= small) {  // Delete small computed element.
-          a[lw - 1] = a[lw2 - 1];
-          j = indr[lw2 - 1];
-          indr[lw - 1] = j;
-          indr[lw2 - 1] = 0;
-          locc[j - 1] = lw;
-          locc[jv - 1] = 0;
+      if (lw >= 0) {  // No fill-in.
+        a[lw] = a[lw] + amult * a[lv];
+        if (abs(a[lw]) <= small) {  // Delete small computed element.
+          a[lw] = a[lw2];
+          j = indr[lw2];
+          indr[lw] = j;
+          indr[lw2] = -1;
+          locc[j] = lw;
+          locc[jv] = -1;
           lenU = lenU - 1;
           lenw = lenw - 1;
           lw2 = lw2 - 1;
         }
       } else {  // Row iw doesn't have an element in column jv yet
                 // so there is a fill-in.
-        if (indr[lw2] != 0) goto L360;
+        if (indr[lw2 + 1] != -1) goto L360;
         lenU = lenU + 1;
         lenw = lenw + 1;
         lw2 = lw2 + 1;
-        a[lw2 - 1] = amult * a[lv - 1];
-        indr[lw2 - 1] = jv;
-        locc[jv - 1] = lw2;
+        a[lw2] = amult * a[lv];
+        indr[lw2] = jv;
+        locc[jv] = lw2;
       }
     }
 
@@ -417,18 +419,18 @@ L100:
     // Move row iw to the end of the row file.
   L360:
     lv2 = lv;
-    locr[iw - 1] = lrow + 1;
+    locr[iw] = lrow + 1;
 
     for (l = lw1; l <= lw2; ++l) {
       lrow = lrow + 1;
-      a[lrow - 1] = a[l - 1];
-      j = indr[l - 1];
-      indr[l - 1] = 0;
-      indr[lrow - 1] = j;
-      locc[j - 1] = lrow;
+      a[lrow] = a[l];
+      j = indr[l];
+      indr[l] = -1;
+      indr[lrow] = j;
+      locc[j] = lrow;
     }
 
-    lw1 = locr[iw - 1];
+    lw1 = locr[iw];
     lw2 = lrow;
 
     // ...............................................................
@@ -436,18 +438,18 @@ L100:
     // ...............................................................
   L400:
     for (lv = lv2; lv <= lv3; ++lv) {
-      jv = indr[lv - 1];
-      lw = locc[jv - 1];
+      jv = indr[lv];
+      lw = locc[jv];
 
-      if (lw > 0) {  // No fill-in
-        a[lw - 1] = a[lw - 1] + amult * a[lv - 1];
-        if (abs(a[lw - 1]) <= small) {  // Delete small computed element
-          a[lw - 1] = a[lw2 - 1];
-          j = indr[lw2 - 1];
-          indr[lw - 1] = j;
-          indr[lw2 - 1] = 0;
-          locc[j - 1] = lw;
-          locc[jv - 1] = 0;
+      if (lw >= 0) {  // No fill-in
+        a[lw] = a[lw] + amult * a[lv];
+        if (abs(a[lw]) <= small) {  // Delete small computed element
+          a[lw] = a[lw2];
+          j = indr[lw2];
+          indr[lw] = j;
+          indr[lw2] = -1;
+          locc[j] = lw;
+          locc[jv] = -1;
           lenU = lenU - 1;
           lenw = lenw - 1;
           lw2 = lw2 - 1;
@@ -457,9 +459,9 @@ L100:
         lenU = lenU + 1;
         lenw = lenw + 1;
         lw2 = lw2 + 1;
-        a[lw2 - 1] = amult * a[lv - 1];
-        indr[lw2 - 1] = jv;
-        locc[jv - 1] = lw2;
+        a[lw2] = amult * a[lv];
+        indr[lw2] = jv;
+        locc[jv] = lw2;
       }
     }
 
@@ -477,28 +479,28 @@ L100:
 
   // Cancel markers on row  iw.
 L600:
-  lenr[iw - 1] = lenw;
+  lenr[iw] = lenw;
   if (lenw == 0) goto L910;
   for (l = lw1; l <= lw2; ++l) {
-    j = indr[l - 1];
-    locc[j - 1] = 0;
+    j = indr[l];
+    locc[j] = -1;
   }
 
   // Move the diagonal element to the front of row  iw.
-  // At this stage,  lenw gt 0  and  klast le n.
+  // At this stage,  lenw > 0  and  klast < n.
 L700:
   for (l = lw1; l <= lw2; ++l) {
     ldiag = l;
-    if (indr[l - 1] == jfirst) goto L730;  // not exit !!!
+    if (indr[l] == jfirst) goto L730;  // not exit !!!
   }
   goto L910;
 
 L730:
-  diag = a[ldiag - 1];
-  a[ldiag - 1] = a[lw1 - 1];
-  a[lw1 - 1] = diag;
-  indr[ldiag - 1] = indr[lw1 - 1];
-  indr[lw1 - 1] = jfirst;
+  diag = a[ldiag];
+  a[ldiag] = a[lw1];
+  a[lw1] = diag;
+  indr[ldiag] = indr[lw1];
+  indr[lw1] = jfirst;
 
   // If an interchange is needed, repeat from the beginning with the
   // new row  iw,  knowing that the opposite interchange cannot occur.
@@ -519,8 +521,8 @@ L910:
 L950:
   limit = static_cast<Index>(Uspace * static_cast<double>(static_cast<float>(lenU))) + m + n +
           1000;
-  if (lrow > limit) {
-    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+  if (lrow + 1 > limit) {  // lrow + 1 = length of the row file
+    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   }
   return;
 
@@ -531,10 +533,11 @@ L970:
 
 // Port of lusol.f90: lu7rnk.
 // lu7rnk (check rank) assumes U is currently nrank by n
-// and determines if row nrank contains an acceptable pivot.
+// and determines if row p[nrank-1] (the last pivotal row) contains an
+// acceptable pivot.
 // If not, the row is deleted and nrank is decreased by 1.
 //
-// jsing is an input parameter (not altered).  If jsing is positive,
+// jsing is an input parameter (not altered).  If jsing >= 0,
 // column jsing has already been judged dependent.  A substitute
 // (if any) must be some other column.
 //
@@ -563,18 +566,18 @@ void lu7rnk(Index m, Index n, Index jsing, Index lena, double* __restrict parmlu
   Utol1 = parmlu[3];
   diag = kZero;
 
-  // Find Umax, the largest element in row nrank.
+  // Find Umax, the largest element in row p[nrank-1].
   iw = p[nrank - 1];
-  lenw = lenr[iw - 1];
+  lenw = lenr[iw];
   if (lenw == 0) goto L400;
-  l1 = locr[iw - 1];
+  l1 = locr[iw];
   l2 = l1 + lenw - 1;
   Umax = kZero;
   lmax = l1;
 
   for (l = l1; l <= l2; ++l) {
-    if (Umax < abs(a[l - 1])) {
-      Umax = abs(a[l - 1]);
+    if (Umax < abs(a[l])) {
+      Umax = abs(a[l]);
       lmax = l;
     }
   }
@@ -582,25 +585,25 @@ void lu7rnk(Index m, Index n, Index jsing, Index lena, double* __restrict parmlu
   // Find which column that guy is in (in pivotal order).
   // Interchange him with column nrank, then move him to be
   // the new diagonal at the front of row nrank.
-  diag = a[lmax - 1];
-  jmax = indr[lmax - 1];
+  diag = a[lmax];
+  jmax = indr[lmax];
 
-  l = 0;
-  for (kmax = nrank; kmax <= n; ++kmax) {
-    if (q[kmax - 1] == jmax) {
+  l = -1;
+  for (kmax = nrank - 1; kmax < n; ++kmax) {
+    if (q[kmax] == jmax) {
       l = kmax;  // l allows check below for fatal error
       break;
     }
   }
 
-  if (l == 0) goto L800;  // Fatal error
+  if (l == -1) goto L800;  // Fatal error
 
-  q[kmax - 1] = q[nrank - 1];
+  q[kmax] = q[nrank - 1];
   q[nrank - 1] = jmax;
-  a[lmax - 1] = a[l1 - 1];
-  a[l1 - 1] = diag;
-  indr[lmax - 1] = indr[l1 - 1];
-  indr[l1 - 1] = jmax;
+  a[lmax] = a[l1];
+  a[l1] = diag;
+  indr[lmax] = indr[l1];
+  indr[l1] = jmax;
 
   // See if the new diagonal is big enough.
   if (Umax <= Utol1) goto L400;
@@ -616,25 +619,25 @@ L400:
   nrank = nrank - 1;
   if (lenw > 0) {  // Delete row nrank from U.
     lenU = lenU - lenw;
-    lenr[iw - 1] = 0;
+    lenr[iw] = 0;
     for (l = l1; l <= l2; ++l) {
-      indr[l - 1] = 0;
+      indr[l] = -1;
     }
 
     if (l2 == lrow) {
       // This row was at the end of the data structure.
       // We have to reset lrow.
       // Preceding rows might already have been deleted, so we
-      // have to be prepared to go all the way back to 1.
-      for (l = 1; l <= l2; ++l) {
-        if (indr[lrow - 1] > 0) return;
+      // have to be prepared to go all the way back to 0 (lrow = -1).
+      for (l = 0; l <= l2; ++l) {
+        if (indr[lrow] >= 0) return;
         lrow = lrow - 1;
       }
     }
   }
   return;
 
-  // Fatal error: jmax not found in q(nrank:n).
+  // Fatal error: jmax not found in q[nrank-1 .. n-1].
 L800:
   inform = 1;
 }
@@ -642,7 +645,7 @@ L800:
 // Port of lusol.f90: lu7zap.
 // lu7zap  eliminates all nonzeros in column  jzap  of  U.
 // It also sets  kzap  to the position of  jzap  in pivotal order.
-// Thus, on exit we have  q(kzap) = jzap.
+// Thus, on exit we have  q[kzap] = jzap.
 void lu7zap(Index m, Index n, Index jzap, Index& kzap, Index lena, Index& lenU, Index& lrow,
             Index nrank, double* __restrict a, Index* __restrict indr,
             const Index* __restrict p, const Index* __restrict q, Index* __restrict lenr,
@@ -652,41 +655,41 @@ void lu7zap(Index m, Index n, Index jzap, Index& kzap, Index lena, Index& lenU, 
 
   Index i = 0, k = 0, leni = 0, l = 0, lr1 = 0, lr2 = 0;
 
-  for (k = 1; k <= nrank; ++k) {
-    i = p[k - 1];
-    leni = lenr[i - 1];
+  for (k = 0; k < nrank; ++k) {
+    i = p[k];
+    leni = lenr[i];
     if (leni == 0) goto L90;
-    lr1 = locr[i - 1];
+    lr1 = locr[i];
     lr2 = lr1 + leni - 1;
     for (l = lr1; l <= lr2; ++l) {
-      if (indr[l - 1] == jzap) goto L60;
+      if (indr[l] == jzap) goto L60;
     }
     goto L90;
 
     // Delete the old element.
   L60:
-    a[l - 1] = a[lr2 - 1];
-    indr[l - 1] = indr[lr2 - 1];
-    indr[lr2 - 1] = 0;
-    lenr[i - 1] = leni - 1;
+    a[l] = a[lr2];
+    indr[l] = indr[lr2];
+    indr[lr2] = -1;
+    lenr[i] = leni - 1;
     lenU = lenU - 1;
 
     // Stop if we know there are no more rows containing  jzap.
   L90:
     kzap = k;
-    if (q[k - 1] == jzap) goto L800;
+    if (q[k] == jzap) goto L800;
   }
 
   // nrank must be smaller than n because we haven't found kzap yet.
-  for (k = nrank + 1; k <= n; ++k) {
+  for (k = nrank; k < n; ++k) {
     kzap = k;
-    if (q[k - 1] == jzap) break;
+    if (q[k] == jzap) break;
   }
 
   // See if we zapped the last element in the file.
 L800:
-  if (lrow > 0) {
-    if (indr[lrow - 1] == 0) lrow = lrow - 1;
+  if (lrow >= 0) {
+    if (indr[lrow] == -1) lrow = lrow - 1;
   }
 }
 

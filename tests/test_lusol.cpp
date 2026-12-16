@@ -782,36 +782,37 @@ void test_tight_storage_updates() {
 // moved to the end overwrote it.
 void test_lu7asv_fill_at_end() {
   const Index m = 2, n = 4, lena = 40;
-  std::vector<Index> luparm(30, 0), indc(lena, 0), indr(lena, 0), lenr{1, 0}, locr{5, 0},
-      locc(n, 0);
+  // indr = -1: free slots; indc = -1: not a marker; locc = -1: unmarked.
+  std::vector<Index> luparm(30, 0), indc(lena, -1), indr(lena, -1), lenr{1, 0}, locr{4, -1},
+      locc(n, -1);
   std::vector<double> parmlu(30, 0.0), a(lena, 0.0);
   parmlu[2] = 1e-13;
-  a[4] = 1.0;  // row 1 = (1, 0, 0, 0) at position 5; row 2 empty
-  indr[4] = 1;
-  Index lrow = 5, ilast = 0, lenU = 1;
-  lusol::detail::lu1rec_1b(m, true, luparm.data(), lrow, ilast, lena, a.data(), indr.data(),
+  a[4] = 1.0;  // row 0 = (1, 0, 0, 0) at position 4; row 1 empty
+  indr[4] = 0;
+  Index lrow = 4, ilast = -1, lenU = 1;  // lrow = last used position
+  lusol::detail::lu1rec(m, true, luparm.data(), lrow, ilast, lena, a.data(), indr.data(),
                         lenr.data(), locr.data());
-  check(lrow == 2 && locr[0] == 1 && indr[1] == 0, "lu7asv: lu1rec leaves a free slot at lrow");
-  // w = (0, 2, 3, 4) packed at 30..32, marked by locc.
+  check(lrow == 1 && locr[0] == 0 && indr[1] == -1, "lu7asv: lu1rec leaves a free slot at lrow");
+  // w = (0, 2, 3, 4) packed at positions 29..31, marked by locc.
   for (Index k = 0; k < 3; ++k) {
     a[static_cast<size_t>(29 + k)] = 2.0 + static_cast<double>(k);
-    indr[static_cast<size_t>(29 + k)] = 2 + k;
-    indc[static_cast<size_t>(29 + k)] = 0;
-    locc[static_cast<size_t>(1 + k)] = 30 + k;
+    indr[static_cast<size_t>(29 + k)] = 1 + k;
+    indc[static_cast<size_t>(29 + k)] = -1;
+    locc[static_cast<size_t>(1 + k)] = 29 + k;
   }
-  lusol::detail::lu7asv(m, n, 1, 3, 30, 32, 1, 1.0, lena, luparm.data(), parmlu.data(), lenU,
+  lusol::detail::lu7asv(m, n, 0, 3, 29, 31, 0, 1.0, lena, luparm.data(), parmlu.data(), lenU,
                         lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
                         locr.data());
-  check(lenr[0] == 4 && locr[0] + lenr[0] - 1 <= lrow, "lu7asv: row 1 ends within lrow");
-  for (auto& x : indc) x = 0;
-  lusol::detail::lu7asv(m, n, 2, 3, 30, 32, 2, -1.0, lena, luparm.data(), parmlu.data(), lenU,
+  check(lenr[0] == 4 && locr[0] + lenr[0] - 1 <= lrow, "lu7asv: row 0 ends within lrow");
+  for (auto& x : indc) x = -1;
+  lusol::detail::lu7asv(m, n, 1, 3, 29, 31, 1, -1.0, lena, luparm.data(), parmlu.data(), lenU,
                         lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
                         locr.data());
-  double row1[5] = {0, 0, 0, 0, 0};
+  double row0[4] = {0, 0, 0, 0};
   for (Index l = locr[0]; l < locr[0] + lenr[0]; ++l)
-    row1[indr[static_cast<size_t>(l - 1)]] += a[static_cast<size_t>(l - 1)];
-  check(row1[1] == 1 && row1[2] == 2 && row1[3] == 3 && row1[4] == 4,
-        "lu7asv: row 1 intact after row 2 is moved to the end");
+    row0[indr[static_cast<size_t>(l)]] += a[static_cast<size_t>(l)];
+  check(row0[0] == 1 && row0[1] == 2 && row0[2] == 3 && row0[3] == 4,
+        "lu7asv: row 0 intact after row 1 is moved to the end");
   check(lenU == 7, "lu7asv: lenU");
 }
 
