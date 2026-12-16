@@ -50,7 +50,7 @@ void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm_
   Index minlen = 0, ncp = 0, ndens1 = 0, ndens2 = 0, nLtri = 0, nmove = 0, nrank = 0;
   Index nsing = 0, numl0 = 0, numnz = 0, nslack = 0, nUtri = 0;
   bool keepLU = false, TCP = false, TPP = false, TRP = false, TSP = false;
-  double Agrwth = 0, Akmax = 0, Amax = 0, delem = 0, DUmax = 0, DUmin = 0, growth = 0;
+  double Agrwth = 0, Akmax = 0, Amax = 0, DUmax = 0, DUmin = 0, growth = 0;
   double Lmax = 0, Ugrwth = 0, Umax = 0, small = 0;
 
   // Grab relevant input parameters.
@@ -88,10 +88,20 @@ void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm_
   DUmin = kZero;
   Akmax = kZero;
 
-  delem = static_cast<double>(nelem);
-
   // Initialize workspace parameters.
   luparm(26) = 0;  // ncp
+
+  // Not in the reference: a NaN or Inf among a(1:nelem) is rejected with
+  // inform = 11 before the entries are touched. (In the reference such an
+  // entry can reach the dense factorization, where jdamax then returns a
+  // negative index that is used to subscript the matrix.) For finite
+  // entries this test changes nothing.
+  for (l = 1; l <= nelem; ++l) {
+    if (!std::isfinite(a(l))) {
+      inform = 11;
+      goto L990;
+    }
+  }
   if (lena < minlen) goto L970;
 
   // Organize the aij's in a, indc, indr.

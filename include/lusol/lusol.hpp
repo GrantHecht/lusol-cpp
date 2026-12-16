@@ -55,7 +55,10 @@ using Index = std::int64_t;
 //          and parmlu(10:16) statistics; inform as in LUSOL:
 //          0 ok, 1 singular, 3 index out of range, 4 duplicate entry,
 //          7 lena too small (see luparm(13) minlen), 8 internal error,
-//          9 TSP found no diagonal pivot, 10 other fatal error.
+//          9 TSP found no diagonal pivot, 10 other fatal error,
+//          11 (not in LUSOL) some a(l), l <= nelem, is NaN or Inf: the
+//          call returns before touching the entries; luparm(10:30) and
+//          parmlu(10:16) are set as for the other error returns.
 void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu,
             double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
             Index* locc, Index* locr, Index* iploc, Index* iqloc, Index* ipinv, Index* iqinv,
