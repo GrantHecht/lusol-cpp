@@ -177,6 +177,21 @@ double factor_error(LU& f, const Dense& A) {
   return scale > 0 ? err / scale : err;
 }
 
+// max_k |L e_k|, the largest column of L (as a product of its factors).
+double lcol_growth(LU& f) {
+  double g = 0;
+  std::vector<double> v(static_cast<size_t>(f.cap)), w(static_cast<size_t>(f.cap));
+  for (Index i = 0; i < f.m; ++i) {
+    std::fill(v.begin(), v.end(), 0.0);
+    v[static_cast<size_t>(i)] = 1.0;
+    lusol::lu6mul(1, f.m, f.n, v.data(), w.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+                  f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
+                  f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data());
+    for (Index k = 0; k < f.m; ++k) g = std::max(g, std::abs(v[static_cast<size_t>(k)]));
+  }
+  return g;
+}
+
 Dense random_sparse(Index m, Index n, double dens, bool diag) {
   Dense A(m, n);
   for (Index j = 0; j < n; ++j)
@@ -375,6 +390,7 @@ void test_updates() {
       Index inform = f.factor(A);
       std::string base = "updates piv=" + std::to_string(piv) + " seq=" + std::to_string(seq);
       check(inform == 0 || inform == 1, base + " initial factor");
+      double dropped = 0;  // bound on |E x| / |x| from deleted rows of U
       for (Index step = 0; step < nupd; ++step) {
         int op = static_cast<int>(irand(0, 7));
         std::vector<double> v(static_cast<size_t>(cap), 0.0), wv(static_cast<size_t>(cap), 0.0),
@@ -475,9 +491,27 @@ void test_updates() {
         std::string tag = base + " step " + std::to_string(step) + " " + name;
         check(inform != 7 && inform != 8, tag + " inform " + std::to_string(inform));
         if (inform == 7 || inform == 8) break;
+        // Contract (lusol.hpp, "What the factors represent"): L*U = A - E,
+        // where E gathers the rows of U deleted as negligible, each one
+        // (L e_k) u' with max|u| <= Utol1 for lu8mod, lu8adr, lu8dlc (and
+        // lu8dlr, lu8rpr through lu8mod), or max|u| = |diag| on exit for
+        // lu8rpc and lu8adc. Such a deletion can hide behind inform 0
+        // (the rank rose by one, then the new row was deleted).
+        if (inform <= 0) {
+          double u = 0;
+          const double Utol1 = f.parmlu[3], Utol2 = f.parmlu[4];
+          if (name == "lu8rpc" || name == "lu8adc") {
+            if (inform == -1 || std::abs(diag) <= std::max(Utol1, Utol2 * vnorm))
+              u = std::abs(diag);
+          } else {
+            u = Utol1;
+          }
+          dropped += lcol_growth(f) * static_cast<double>(n) * u;
+        }
         double err = factor_error(f, A);
-        check(err < 1e-10, tag + " factor error " + std::to_string(err));
-        if (err >= 1e-10) break;
+        const double tol = 1e-10 + dropped / (A.maxabs() * static_cast<double>(std::max(m, n)));
+        check(err < tol, tag + " factor error " + std::to_string(err));
+        if (err >= tol) break;
       }
     }
 }

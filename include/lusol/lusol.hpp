@@ -30,6 +30,40 @@
 // The meaning of every luparm/parmlu entry, of the factor storage and of
 // every return code is that of LUSOL; it is summarized at each function
 // below and documented in full in the reference source.
+//
+// What the factors represent
+// --------------------------
+//  * After lu1fac with inform 0 or 1, L*U = A up to rounding, except
+//    that entries of size <= parmlu(3) (small) are dropped. With
+//    inform 1, rows nrank+1..m of P*U*Q are empty; w(j) <= 0 flags the
+//    columns that did not get a pivot.
+//  * After an update (lu8adc, lu8adr, lu8dlc, lu8dlr, lu8mod, lu8rpc,
+//    lu8rpr) with inform -1, 0, 1 or 2, the factors are consistent and
+//    L*U = A - E, where A is the updated matrix and E collects what the
+//    update threw away:
+//      - entries of size <= parmlu(3) produced during the update;
+//      - each row u of U deleted because it was judged negligible: the
+//        rank-revealing step deletes row nrank of U and lowers nrank.
+//        Then E gains (L e_k) u'. For lu8adr, lu8dlc and the lu8mod
+//        family (lu8mod, lu8dlr, lu8rpr), max|u| <= parmlu(4) (Utol1).
+//        For lu8rpc and lu8adc, max|u| = |diag| on exit: once the new
+//        column is judged singular, the row is deleted whenever its
+//        largest entry lies in that column, whatever its size.
+//    A deletion can happen with inform 0 as well as -1: the update may
+//    raise the rank by one and then delete a row (lu8mod with nrank < m;
+//    lu8rpc and lu8adc, where the deleted row is the new diagonal and
+//    |diag| <= max(Utol1, Utol2*vnorm), Utol2 = parmlu(5)). E accumulates
+//    over a sequence of updates; only a new lu1fac clears it. inform 2
+//    (lu8rpc: diag much larger than vnorm) deletes nothing, but the
+//    factors may be unstable; LUSOL's advice is to refactorize.
+//  * luparm(16) (nrank) and luparm(23) (lenL) are exact. luparm(24)
+//    (lenU) is exact after lu1fac but can fall short of the stored
+//    entries of U after updates (each update that adds a new row to U
+//    through elimination below nrank adds one uncounted entry, as in
+//    LUSOL). Do not use lenU - nsing or lenU as the number of stored
+//    entries of U; sum lenr over rows p(1..nrank).
+//  * inform 7 (lena too small) from an update leaves the factors
+//    unusable: refactorize with a larger lena.
 #ifndef LUSOL_LUSOL_HPP
 #define LUSOL_LUSOL_HPP
 
