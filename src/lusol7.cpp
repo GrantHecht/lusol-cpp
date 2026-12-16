@@ -395,6 +395,12 @@ L100:
     if (lenv == 1) goto L490;
     lv2 = lv1 + 1;
     lv3 = lv1 + lenv - 1;
+
+    // If only free slots follow row iw, it is at the end of the row file:
+    // trim lrow so fill-in cannot pass lrow unnoticed. (lusol.f90 tests
+    // only indr(lw2+1) in the loop below, which can lie beyond lrow when
+    // the file ends in free slots, e.g. those lu1rec leaves for empty rows.)
+    while (lrow > lw2 && indr(lrow) == 0) lrow = lrow - 1;
     if (lw2 == lrow) goto L400;
 
     // ...............................................................

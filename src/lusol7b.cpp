@@ -62,6 +62,13 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
   lv2 = lv1 + lenv - 1;
   last = lv2;
   lenU = lenU - lenv;
+  // If only free slots follow v, it is at the end of the row file: trim
+  // lrow so the fill-in below cannot pass lrow unnoticed. (lusol7b.f scans
+  // last+1.. for indr > 0 only, which can run beyond lrow when the file
+  // ends in free slots, e.g. those lu1rec leaves for empty rows.)
+  if (lenv > 0) {
+    while (lrow > lv2 && indr(lrow) == 0) lrow = lrow - 1;
+  }
   atend = last == lrow;
 
   // ------------------------------------------------------------------

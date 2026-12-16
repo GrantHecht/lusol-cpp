@@ -117,6 +117,14 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   through the bounds `lw1`, `lw2` computed before the compression. Markers
   survive in `indc` and the next sweep treats unrelated entries as matches.
   The port recomputes `lw1`, `lw2` from `locr` after a compression.
+* **`lu7asv` and `lu7for`: fill-in past `lrow`** (`lusol7b.f:93-100`,
+  `lusol.f90:5879` and `5905`). Both routines decide whether fill-in fits after
+  a row by testing the next locations for `indr = 0`. `lu1rec` leaves one such
+  free slot for each empty row at the end of the row file, so a row followed
+  only by free slots is not recognised as the last row: the fill-in is written
+  past `lrow`, `lrow` is not raised, and the next row moved to the end of the
+  file overwrites it. The port first lowers `lrow` past trailing free slots, so
+  the row is recognised as the last one.
 
 ## Interface
 

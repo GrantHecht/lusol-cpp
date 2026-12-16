@@ -19,6 +19,8 @@
 #include <vector>
 
 #include "lusol/lusol.hpp"
+// lu7asv and lu1rec are tested directly (test_lu7asv_fill_at_end).
+#include "../src/lusol_internal.hpp"
 
 using lusol::Index;
 
@@ -740,6 +742,45 @@ void test_tight_storage_updates() {
     }
 }
 
+// lu7asv adding fill to the last row of the row file when only free slots
+// follow it up to lrow (lu1rec leaves one per empty row): lusol7b.f scanned
+// past lrow, wrote the fill there and left lrow unchanged, so the next row
+// moved to the end overwrote it.
+void test_lu7asv_fill_at_end() {
+  const Index m = 2, n = 4, lena = 40;
+  std::vector<Index> luparm(30, 0), indc(lena, 0), indr(lena, 0), lenr{1, 0}, locr{5, 0},
+      locc(n, 0);
+  std::vector<double> parmlu(30, 0.0), a(lena, 0.0);
+  parmlu[2] = 1e-13;
+  a[4] = 1.0;  // row 1 = (1, 0, 0, 0) at position 5; row 2 empty
+  indr[4] = 1;
+  Index lrow = 5, ilast = 0, lenU = 1;
+  lusol::detail::lu1rec(m, true, luparm.data(), lrow, ilast, lena, a.data(), indr.data(),
+                        lenr.data(), locr.data());
+  check(lrow == 2 && locr[0] == 1 && indr[1] == 0, "lu7asv: lu1rec leaves a free slot at lrow");
+  // w = (0, 2, 3, 4) packed at 30..32, marked by locc.
+  for (Index k = 0; k < 3; ++k) {
+    a[static_cast<size_t>(29 + k)] = 2.0 + static_cast<double>(k);
+    indr[static_cast<size_t>(29 + k)] = 2 + k;
+    indc[static_cast<size_t>(29 + k)] = 0;
+    locc[static_cast<size_t>(1 + k)] = 30 + k;
+  }
+  lusol::detail::lu7asv(m, n, 1, 3, 30, 32, 1, 1.0, lena, luparm.data(), parmlu.data(), lenU,
+                        lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
+                        locr.data());
+  check(lenr[0] == 4 && locr[0] + lenr[0] - 1 <= lrow, "lu7asv: row 1 ends within lrow");
+  for (auto& x : indc) x = 0;
+  lusol::detail::lu7asv(m, n, 2, 3, 30, 32, 2, -1.0, lena, luparm.data(), parmlu.data(), lenU,
+                        lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
+                        locr.data());
+  double row1[5] = {0, 0, 0, 0, 0};
+  for (Index l = locr[0]; l < locr[0] + lenr[0]; ++l)
+    row1[indr[static_cast<size_t>(l - 1)]] += a[static_cast<size_t>(l - 1)];
+  check(row1[1] == 1 && row1[2] == 2 && row1[3] == 3 && row1[4] == 4,
+        "lu7asv: row 1 intact after row 2 is moved to the end");
+  check(lenU == 7, "lu7asv: lenU");
+}
+
 // Tall matrix at full column rank: replacing a column with one that has
 // entries below the triangle raises nrank to n+1 inside lu8rpc; the column
 // permutation must stop at position n (lusol.f90 cycled q through q(n+1)).
@@ -842,6 +883,7 @@ int main(int argc, char** argv) {
   run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
   run("test_tight_storage_factor", test_tight_storage_factor);
   run("test_tight_storage_updates", test_tight_storage_updates);
+  run("test_lu7asv_fill_at_end", test_lu7asv_fill_at_end);
   run("test_tall_full_rank_updates", test_tall_full_rank_updates);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
