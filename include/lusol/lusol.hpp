@@ -16,19 +16,51 @@
 //    0..m-1, columns 0..n-1, positions in a/indc/indr 0..lena-1. This
 //    holds for the contents of indc, indr, p, q, locc, locr, iploc, iqloc,
 //    ipinv, iqinv, for the index arguments jrep, jdel, idel, irep, and for
-//    the index entries of luparm: luparm(12) jsing, luparm(19) jumin,
-//    luparm(25) lrow (the last used position of the row file). Where LUSOL
-//    uses 0 for "none" (no column; an empty row file), the port uses -1.
-//    Counts (lengths, rank, numbers of entries) are as in LUSOL.
-//  * The parameter arrays keep LUSOL's numbering of their entries:
-//    luparm[5] is LUSOL's luparm(6). Comments below use LUSOL's names
-//    luparm(k), parmlu(k) for luparm[k-1], parmlu[k-1].
-//  * luparm has 30 entries and parmlu has 30 entries.
+//    the three index entries of luparm (table below). Where LUSOL uses 0
+//    for "none" (no column, an unmarked column, a free slot, an empty row
+//    file), the port uses -1. Counts (lengths, rank, numbers of entries)
+//    are as in LUSOL; so the last pivot is at position nrank-1.
+//  * luparm and parmlu have 30 entries each. Entry k of the C++ array is
+//    LUSOL's entry k+1: luparm[5] is LUSOL's luparm(6). Comments here use
+//    the C++ subscripts. luparm entries by kind:
+//
+//      C++         LUSOL        name     kind
+//      luparm[0]   luparm(1)    nout     ignored (the port never prints)
+//      luparm[1]   luparm(2)    lprint   ignored
+//      luparm[2]   luparm(3)    maxcol   count (input)
+//      luparm[5]   luparm(6)    pivot    option 0..3 (input)
+//      luparm[7]   luparm(8)    keepLU   flag (input)
+//      luparm[9]   luparm(10)   inform   return code
+//      luparm[10]  luparm(11)   nsing    count
+//      luparm[11]  luparm(12)   jsing    INDEX: a column, -1 if none
+//      luparm[12]  luparm(13)   minlen   count
+//      luparm[14]  luparm(15)   nupdat   count
+//      luparm[15]  luparm(16)   nrank    count
+//      luparm[16]  luparm(17)   ndens1   count
+//      luparm[17]  luparm(18)   ndens2   count
+//      luparm[18]  luparm(19)   jumin    INDEX: a column, -1 if none
+//      luparm[19]  luparm(20)   numL0    count
+//      luparm[20]  luparm(21)   lenL0    count
+//      luparm[21]  luparm(22)   lenU0    count
+//      luparm[22]  luparm(23)   lenL     count
+//      luparm[23]  luparm(24)   lenU     count
+//      luparm[24]  luparm(25)   lrow     INDEX: the last used position of
+//                                        the row file, -1 if it is empty
+//                                        (LUSOL stores its length, which
+//                                        is the same number 1-based)
+//      luparm[25]  luparm(26)   ncp      count
+//      luparm[26]  luparm(27)   mersum   count
+//      luparm[27]  luparm(28)   nUtri    count
+//      luparm[28]  luparm(29)   nLtri    count
+//      luparm[29]  luparm(30)   nslack   count
+//
+//    The other luparm entries are not used. Every parmlu entry is a real
+//    value, never an index.
 //  * a, indc, indr have length lena; p, lenr, locr, iqloc, ipinv have
 //    length m; q, lenc, locc, iploc, iqinv, w have length n (as in LUSOL).
 //  * Scalar arguments that LUSOL modifies are passed by reference.
 //  * The functions never print and never terminate the program. Printing
-//    controls luparm(1) (nout) and luparm(2) (lprint) are ignored.
+//    controls luparm[0] (nout) and luparm[1] (lprint) are ignored.
 //  * Scalar arguments are validated (positive dimensions, non-null
 //    pointers, documented mode values, pivoting option); a violation
 //    throws std::invalid_argument. Array lengths cannot be checked
@@ -42,46 +74,50 @@
 // What the factors represent
 // --------------------------
 //  * After lu1fac with inform 0 or 1, L*U = A up to rounding, except
-//    that entries of size <= parmlu(3) (small) are dropped, from A and
+//    that entries of size <= parmlu[2] (small) are dropped, from A and
 //    from the fill-in. small is an absolute tolerance: on a badly scaled
 //    A the dropped entries can be large relative to max|A|. With
-//    inform 1, rows nrank+1..m of P*U*Q are empty; w(j) <= 0 flags the
+//    inform 1, the rows p[nrank..m-1] are empty; w[j] <= 0 flags the
 //    columns that appear dependent on the others, as in lu1fac's
-//    documentation: those in positions nrank+1..n and those whose
-//    diagonal |d| <= Utol1 or |d| <= Utol2 * max|U(:,j)|. The latter keep
+//    documentation: the columns q[nrank..n-1] and those whose diagonal
+//    |d| <= Utol1 or |d| <= Utol2 * (largest |entry| of column j of U). The latter keep
 //    their row of U, and a pivot of the dense phase (lu1ful) is stored
 //    even when it is 0.0.
 //  * After an update (lu8adc, lu8adr, lu8dlc, lu8dlr, lu8mod, lu8rpc,
 //    lu8rpr) with inform -1, 0, 1 or 2, the factors are consistent and
 //    L*U = A - E, where A is the updated matrix and E collects what the
 //    update threw away:
-//      - entries of size <= parmlu(3) produced during the update, and
-//        products skipped because one factor is <= parmlu(3): parmlu(3)
+//      - entries of size <= parmlu[2] produced during the update, and
+//        products skipped because one factor is <= parmlu[2]: parmlu[2]
 //        is compared with the factors, not with the product, so a skipped
 //        product can be much larger. lu8mod (and lu8dlr, lu8rpr) skips
-//        beta*y(i)*w(j), y = L\v, when |w(j)| <= parmlu(3) or
-//        |y(i)| <= parmlu(3); with |beta*v| or |w| large the dropped part
-//        of A is beta*v*w(dropped)' + beta*L*y(dropped)*w';
+//        beta*y[i]*w[j], y = L\v, when |w[j]| <= parmlu[2] or
+//        |y[i]| <= parmlu[2]; with |beta*v| or |w| large the dropped part
+//        of A is beta*v*wd' + beta*L*yd*w', where wd and yd hold the
+//        dropped entries of w and y;
 //      - each row u of U deleted because it was judged negligible: the
-//        rank-revealing step deletes row nrank of U and lowers nrank.
+//        rank-revealing step deletes the last pivotal row p[nrank-1] of U
+//        and lowers nrank.
 //        Then E gains (L e_k) u'. For lu8adr, lu8dlc and the lu8mod
-//        family (lu8mod, lu8dlr, lu8rpr), max|u| <= parmlu(4) (Utol1).
+//        family (lu8mod, lu8dlr, lu8rpr), max|u| <= parmlu[3] (Utol1).
 //        For lu8rpc and lu8adc, max|u| = |diag| on exit: once the new
 //        column is judged singular, the row is deleted whenever its
 //        largest entry lies in that column, whatever its size.
 //    A deletion can happen with inform 0 as well as -1: the update may
 //    raise the rank by one and then delete a row (lu8mod with nrank < m;
 //    lu8rpc and lu8adc, where the deleted row is the new diagonal and
-//    |diag| <= max(Utol1, Utol2*vnorm), Utol2 = parmlu(5)). E accumulates
+//    |diag| <= max(Utol1, Utol2*vnorm), Utol2 = parmlu[4]). E accumulates
 //    over a sequence of updates; only a new lu1fac clears it. inform 2
 //    (lu8rpc: diag much larger than vnorm) deletes nothing, but the
 //    factors may be unstable; LUSOL's advice is to refactorize.
-//  * luparm(16) (nrank) and luparm(23) (lenL) are exact. luparm(24)
+//  * luparm[15] (nrank) and luparm[22] (lenL) are exact. luparm[23]
 //    (lenU) is exact after lu1fac but can fall short of the stored
 //    entries of U after updates (each update that adds a new row to U
 //    through elimination below nrank adds one uncounted entry, as in
 //    LUSOL). Do not use lenU - nsing or lenU as the number of stored
-//    entries of U; sum lenr over rows p(1..nrank).
+//    entries of U; sum lenr[p[k]] over k = 0..nrank-1.
+//  * The update routines require locc[j] = -1 for every column j on
+//    entry (lu1fac and every update with inform != 7 leave it so).
 //  * inform 7 (lena too small) from an update leaves the factors
 //    unusable: refactorize with a larger lena.
 #ifndef LUSOL_LUSOL_HPP
@@ -97,25 +133,25 @@ namespace lusol {
 using Index = std::int64_t;
 
 // lu1fac computes a factorization A = L*U of the sparse m x n matrix A,
-// given as nelem triples (a(l), indc(l), indr(l)) = (aij, i, j).
+// given as nelem triples (a[l], indc[l], indr[l]) = (aij, i, j).
 // Row indices go in indc, column indices in indr.
 //
-// Inputs:  luparm(3) maxcol, luparm(6) pivoting (0 TPP, 1 TRP, 2 TCP,
-//          3 TSP), luparm(8) keepLU; parmlu(1) Ltol1, (2) Ltol2,
-//          (3) small, (4) Utol1, (5) Utol2, (6) Uspace, (7) dens1,
-//          (8) dens2.
+// Inputs:  luparm[2] maxcol, luparm[5] pivoting (0 TPP, 1 TRP, 2 TCP,
+//          3 TSP), luparm[7] keepLU; parmlu[0] Ltol1, [1] Ltol2,
+//          [2] small, [3] Utol1, [4] Utol2, [5] Uspace, [6] dens1,
+//          [7] dens2.
 // Outputs: the factors in a, indc, indr, p, q, lenc, lenr, locc, locr;
-//          w(j) <= 0 marks apparently dependent columns; luparm(10:30)
-//          and parmlu(10:16) statistics; inform as in LUSOL:
+//          w[j] <= 0 marks apparently dependent columns; luparm[9..29]
+//          and parmlu[9..15] statistics; inform as in LUSOL:
 //          0 ok, 1 singular, 3 index out of range, 4 duplicate entry,
-//          7 lena too small (see luparm(13) minlen), 8 internal error,
+//          7 lena too small (see luparm[12] minlen), 8 internal error,
 //          9 TSP found no diagonal pivot, 10 other fatal error,
-//          11 (not in LUSOL) some a(l), l <= nelem, is NaN or Inf: the
-//          call returns before touching the entries; luparm(10:30) and
-//          parmlu(10:16) are set as for the other error returns.
+//          11 (not in LUSOL) some a[l], l < nelem, is NaN or Inf: the
+//          call returns before touching the entries; luparm[9..29] and
+//          parmlu[9..15] are set as for the other error returns.
 //          inform 11 checks the input only. Finite entries whose
 //          elimination overflows are not detected: lu1fac can then return
-//          inform 0 or 1 with Inf or NaN in the factors (Umax = parmlu(12)
+//          inform 0 or 1 with Inf or NaN in the factors (Umax = parmlu[11]
 //          is Inf). Scale A so that its entries are far from the overflow
 //          threshold.
 void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu,
@@ -129,7 +165,7 @@ void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* pa
 //   mode 5: A w = v (v altered) mode 6: A'v = w  (w destroyed)
 //   mode 7, 8: the symmetric (TSP) solves of the reference.
 // v has length m, w length n; they must not overlap.
-// inform = 0, or 1 if the system appears incompatible (parmlu(20) resid).
+// inform = 0, or 1 if the system appears incompatible (parmlu[19] resid).
 void lu6sol(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm,
             double* parmlu, const double* a, const Index* indc, const Index* indr,
             const Index* p, const Index* q, const Index* lenc, const Index* lenr,
@@ -162,16 +198,17 @@ void lu6mul(Index mode, Index m, Index n, double* v, double* w, Index lena, Inde
 // mode2 = 0: new column zero; 1: v holds the new column (on exit
 // L v = a(new)); 2: v already satisfies L v = a(new). w is unused.
 // inform: -1 rank decreased, 0 same, 1 increased, 2 unstable,
-// 7 lena too small, 8 jrep out of range.
+// 7 lena too small, 8 jrep not in [0, n-1].
 void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* v, double* w,
             Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr,
             Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr,
             Index& inform, double& diag, double& vnorm);
 
-// lu8adc adds a(new) as the n-th column of A (dimension grows from n-1
-// to n: arrays indexed by column must have room for n entries).
-// Sets locc(n) = 0 and q(n) = n, then calls lu8rpc(0, mode, ..., jrep = n)
-// with luparm(2) temporarily set to -1 (restored on exit).
+// lu8adc adds a(new) as the last column of A, column n-1 (dimension
+// grows from n-1 to n: arrays indexed by column must have room for n
+// entries). Sets locc[n-1] = -1 and q[n-1] = n-1, then calls
+// lu8rpc(0, mode, ..., jrep = n-1)
+// with luparm[1] temporarily set to -1 (restored on exit).
 // mode 1: v holds a(new); mode 2: v satisfies L v = a(new); on exit
 // L v = a(new) in both cases. w is not used.
 // inform: 0 rank unchanged, 1 rank increased, 7 lena too small (other
@@ -181,7 +218,7 @@ void lu8adc(Index mode, Index m, Index n, double* v, double* w, Index lena, Inde
             Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform, double& diag,
             double& vnorm);
 
-// lu8adr adds the row w as the m-th row of A (dimension grows from m-1
+// lu8adr adds the row w as the last row of A, row m-1 (dimension grows from m-1
 // to m: arrays indexed by row must have room for m entries). w is not
 // altered.
 // inform: 0 rank unchanged, 1 rank increased, 7 lena too small.
@@ -193,19 +230,19 @@ void lu8adr(Index m, Index n, double* w, Index lena, Index* luparm, double* parm
 // renumbered (shifted one place left) in q and in U; the caller must
 // then change n to n-1.
 // inform: -1 rank decreased, 0 same, 7 lena too small, 8 jdel not in
-// [1, n].
+// [0, n-1].
 void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* luparm, double* parmlu, double* a,
             Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
             Index* locc, Index* locr, Index& inform);
 
 // lu8dlr deletes row idel of A as the rank-one modification
 // A - e(idel) w' (via lu8mod), then renumbers rows so row idel (now
-// zero) becomes row m and rows idel+1..m shift up; m does not change.
+// zero) becomes row m-1 and rows idel+1..m-1 shift up; m does not change.
 // mode 1: the old row is computed from the factors into w;
 // mode 2: w holds the old row. v is workspace (length m).
-// luparm(2) is set to -1 during the call and restored on exit.
+// luparm[1] is set to -1 during the call and restored on exit.
 // inform: -1 rank decreased, 0 same, 1 increased, 7 lena too small,
-// 8 idel not in [1, m].
+// 8 idel not in [0, m-1].
 void lu8dlr(Index mode, Index m, Index n, Index idel, double* v, double* w, Index lena,
             Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p,
             Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform);
@@ -226,10 +263,10 @@ void lu8mod(Index mode, Index m, Index n, double beta, double* v, double* w, Ind
 //       3: w holds w(old) - w(new) (not altered; wnew, mode2 unused);
 //       4: w holds w(new) - w(old) (not altered; wnew, mode2 unused).
 // mode2 (mode1 <= 2) 0: w(new) = 0 (wnew unused); 1: wnew holds w(new).
-// v is workspace (length m). luparm(2) is set to -1 during the call and
+// v is workspace (length m). luparm[1] is set to -1 during the call and
 // restored on exit.
 // inform: -1 rank decreased, 0 same, 1 increased, 7 lena too small,
-// 8 irep not in [1, m].
+// 8 irep not in [0, m-1].
 void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* v, double* w,
             double* wnew, Index lena, Index* luparm, double* parmlu, double* a, Index* indc,
             Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc,

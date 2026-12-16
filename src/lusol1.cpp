@@ -165,7 +165,7 @@ void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     // ( u1 ) ( u2 ) ( u3 ) ... ( free ) ... ( l3 ) ( l2 ) ( l1 ).
     //
     // As the columns of L are moved down, their lengths are stored in
-    // the free array iqloc(*) (used as workspace).
+    // the free array iqloc[*] (used as workspace).
     // -----------------------------------------------------------------
     lu = -1;
     ll = lena;
@@ -376,7 +376,7 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
   Index nrowd = 0, nrowu = 0, nsing = 0, nspare = 0, nzchng = 0, nzleft = 0;
   double v = 0;
 
-  // Local work arrays: markc(n), markr(m) are automatic arrays of lu1fad
+  // Local work arrays: markc[n], markr[m] are automatic arrays of lu1fad
   // in the original and cols(n) one of lu1mxr. Only TRP uses them, so
   // they are allocated only then, once per factorization.
   std::vector<Index> markc_, markr_, cols_;
@@ -453,7 +453,7 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     Hlen = 1;
   } else {  // TRP or TCP
     // Move biggest element to top of each column.
-    // Set w(*) to mark slack columns (unit vectors).
+    // Set w[*] to mark slack columns (unit vectors).
     lu1mxc(0, n - 1, q, a, indc, lenc, locc);
   }
 
@@ -707,9 +707,9 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     //
     // a      |...........|...........|ujbest..ujn|li1......lim|
     //
-    // indc   |...........|  lenr(i)  |  lenc(j)  |  markl(i)  |
+    // indc   |...........|  lenr[i]  |  lenc[j]  |  markl[i]  |
     //
-    // indr   |...........| iqloc(i)  |  jfill(j) |  ifill(i)  |
+    // indr   |...........| iqloc[i]  |  jfill[j] |  ifill[i]  |
     //
     //       ^           ^             ^           ^            ^
     //       lfree   lsave             lu1         ll1          oldlu1
@@ -813,8 +813,8 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     // ===============================================================
     // Delete the pivot row from the column file
     // and store it as the next row of  U.
-    // set  indr(lu) = 0     to initialize jfill ptrs on columns of D,
-    //      indc(lu) = lenj  to save the original column lengths.
+    // set  indr[lu] = 0     to initialize jfill ptrs on columns of D,
+    //      indc[lu] = lenj  to save the original column lengths.
     // ===============================================================
     a[lu1] = abest;
     indr[lu1] = jbest;
@@ -851,11 +851,11 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     // ===============================================================
     // Delete the pivot column from the row file
     // and store the nonzeros of the pivot column as the next column of L.
-    // Set  indc(ll) = 0     to initialize markl(*) markers,
-    //      indr(ll) = 0     to initialize ifill(*) row fill-in cntrs,
-    //      indc(ls) = leni  to save the original row lengths,
-    //      indr(ls) = iqloc(i)    to save parts of  iqloc(*),
-    //      iqloc(i) = lsave - ls  to mark the row of D.
+    // Set  indc[ll] = 0     to initialize markl[*] markers,
+    //      indr[ll] = 0     to initialize ifill[*] row fill-in cntrs,
+    //      indc[ls] = leni  to save the original row lengths,
+    //      indr[ls] = iqloc[i]    to save parts of  iqloc[*],
+    //      iqloc[i] = lsave - ls  to mark the row of D.
     // ===============================================================
     indc[lsave] = ncold;
     if (melim == 0) goto L700;
@@ -997,7 +997,7 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     nzleft = nzleft + nzchng;
 
     // ===============================================================
-    // lu1mxr resets Amaxr(i) in each modified row i.
+    // lu1mxr resets Amaxr[i] in each modified row i.
     // lu1mxc moves the largest aij to the top of each modified col j.
     // 28 Jun 2002: Note that cols of L have an implicit diag of 1.0,
     //              so lu1mxr is called with ll1, not ll1+1, whereas
@@ -1007,7 +1007,7 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
       // Relax -- we're not keeping big elements at the top yet.
     } else {
       if (TRP && melim > 0) {
-        // 20 Dec 2015: Better not to use mark(:) = 0 here.
+        // 20 Dec 2015: Better not to use mark[*] = 0 here.
         mark = mark + 1;
         lu1mxr(mark, ll1, ll, m, n, lena, inform, a, indc, lenc, locc, indr, lenr, locr,
                indc, markc_.data(), markr_.data(), Amaxr, cols_.data());
@@ -1267,16 +1267,16 @@ void lu1gau(Index m, Index melim, Index ncold, Index nspare, double small, Index
 
       // Add 1 fill-in to row i if there is already room.
       // 98 Sep 25: In the following if/then we used to test
-      //            lenr(i) > 0, but this doesn't work.
+      //            lenr[i] > 0, but this doesn't work.
       l = locr[i] + leni;
       if (l < lrow && indr[l] < 0) {
         indr[l] = j;
         lenr[i] = leni + 1;
       } else {
         // Row i does not have room for the fill-in.
-        // Increment ifill(ll) to count how often this has
+        // Increment ifill[ll] to count how often this has
         // happened to row i.  Also, add m to the row index
-        // indc(last) in column j to mark it as a fill-in that is
+        // indc[last] in column j to mark it as a fill-in that is
         // still pending.
         //
         // If this is the first pending fill-in for row i,
@@ -1284,7 +1284,7 @@ void lu1gau(Index m, Index melim, Index ncold, Index nspare, double small, Index
         // (since the whole row has to be moved later).
         //
         // If this is the first pending fill-in for column j,
-        // jfill(lu) records the current length of column j
+        // jfill[lu] records the current length of column j
         // (to shorten the search for pending fill-ins later).
         if (ifill[ll] == 0) nfill = nfill + leni + nspare;
         if (jfill[lu] == 0) jfill[lu] = lenj;
@@ -1972,11 +1972,11 @@ void lu1pen(Index m, Index melim, Index ncold, Index nspare, Index& ilast, Index
 }
 
 // Port of lusol.f90: lu1mxc.
-// lu1mxc  moves the largest element in each of columns q(k1:k2)
+// lu1mxc  moves the largest element in each of columns q[k1..k2]
 // to the top of its column.
 // If k1 > k2, nothing happens.
 // 13 Dec 2015: The original's handling of empty columns is kept:
-//              nothing is moved and a(lc1) is not touched.
+//              nothing is moved and a[lc1] is not touched.
 void lu1mxc(Index k1, Index k2, const Index* __restrict q, double* __restrict a,
             Index* __restrict indc, const Index* __restrict lenc,
             const Index* __restrict locc) {
@@ -2009,8 +2009,8 @@ void lu1mxc(Index k1, Index k2, const Index* __restrict q, double* __restrict a,
 }
 
 // Port of lusol.f90: lu1mxr.
-// lu1mxr  finds the largest element in each of rows i = p(k1:k2)
-// and stores it in each Amaxr(i).
+// lu1mxr  finds the largest element in each of rows i = p[k1..k2]
+// and stores it in each Amaxr[i].
 // The nonzeros are stored column-wise in (a,indc,lenc,locc)
 // and their structure is     row-wise    in (  indr,lenr,locr).
 // If k1 > k2, nothing happens.
@@ -2042,7 +2042,7 @@ void lu1mxr(Index mark, Index k1, Index k2, Index m, Index n, Index lena, Index&
         Amaxr[i] = max(Amaxr[i], abs(a[lc]));
       }
     }
-  } else {  // Later calls: Find Amaxr(i) for rows i = p(k1:k2).
+  } else {  // Later calls: Find Amaxr[i] for rows i = p[k1..k2].
     ncol = 0;
     for (k = k1; k <= k2; ++k) {  // Search rows to find which cols are involved.
       i = p[k];
@@ -2134,15 +2134,15 @@ L910:
 }
 
 // Port of lusol.f90: lu1or2.
-// lu1or2  sorts a list of matrix elements  a(i,j)  into column
-// order, given  numa  entries  a(i,j),  i,  j  in the parallel
+// lu1or2  sorts a list of matrix elements  a_ij  into column
+// order, given  numa  entries  a_ij,  i,  j  in the parallel
 // arrays  a, inum, jnum  respectively.  The matrix is assumed
 // to have  n  columns and an arbitrary number of rows.
 //
-// On entry,  lenc(*)  must contain the length of each column.
+// On entry,  lenc[*]  must contain the length of each column.
 //
-// On exit,  a(*) and inum(*)  are sorted,  jnum(*) = 0,  and
-// locc(j)  points to the start of column j.
+// On exit,  a[*] and inum[*]  are sorted,  jnum[*] = -1,  and
+// locc[j]  points to the start of column j.
 //
 // lu1or2  is derived from  mc20ad,  a routine in the Harwell
 // Subroutine Library, author J. K. Reid.
@@ -2153,7 +2153,7 @@ void lu1or2(Index n, Index numa, Index lena, double* __restrict a, Index* __rest
   Index i = 0, ice = 0, icep = 0, j = 0, ja = 0, jb = 0, jce = 0, jcep = 0, l = 0;
   double ace = 0, acep = 0;
 
-  // Set  loc(j)  to point to the beginning of block  j.
+  // Set  loc[j]  to point to the beginning of block  j.
   l = 0;
   for (j = 0; j < n; ++j) {
     locc[j] = l;
@@ -2196,7 +2196,7 @@ void lu1or2(Index n, Index numa, Index lena, double* __restrict a, Index* __rest
     }
   }
 
-  // Reset loc(j) to point to the start of column j.
+  // Reset loc[j] to point to the start of column j.
   ja = 0;
   for (j = 0; j < n; ++j) {
     jb = locc[j];
@@ -2252,7 +2252,7 @@ void lu1or4(Index m, Index n, Index nelem, Index lena, const Index* __restrict i
 
   Index i = 0, j = 0, l = 0, l1 = 0, l2 = 0, lr = 0;
 
-  // Initialize  locr(i)  to point just beyond where the
+  // Initialize  locr[i]  to point just beyond where the
   // last component of row  i  will be stored.
   l = 0;
   for (i = 0; i < m; ++i) {
@@ -2260,7 +2260,7 @@ void lu1or4(Index m, Index n, Index nelem, Index lena, const Index* __restrict i
     locr[i] = l;
   }
 
-  // By processing the columns backwards and decreasing  locr(i)
+  // By processing the columns backwards and decreasing  locr[i]
   // each time it is accessed, it will end up pointing to the
   // beginning of row  i  as required.
   l2 = nelem - 1;
@@ -2285,16 +2285,16 @@ void lu1or4(Index m, Index n, Index nelem, Index lena, const Index* __restrict i
 // lu1pq1  constructs a permutation  iperm  from the array  len.
 //
 // On entry:
-// len(i)  holds the number of nonzeros in the i-th row (say)
+// len[i]  holds the number of nonzeros in the i-th row (say)
 //         of an m by n matrix.
-// num(*)  can be anything (workspace).
+// num[*]  can be anything (workspace).
 //
 // On exit:
 // iperm   contains a list of row numbers in the order
 //         rows of length 0,  rows of length 1,..., rows of length n.
-// loc(nz) points to the first row containing  nz  nonzeros,
-//         nz = 1, n.
-// inv(i)  points to the position of row i within iperm(*).
+// loc[nz-1] points to the first position in iperm of the rows
+//         containing  nz  nonzeros, nz = 1..n (nz is a count).
+// inv[i]  points to the position of row i within iperm[*].
 void lu1pq1(Index m, Index n, const Index* __restrict len, Index* __restrict iperm,
             Index* __restrict loc, Index* __restrict inv, Index* __restrict num) {
 
@@ -2369,7 +2369,7 @@ void lu1pq2(Index nzpiv, Index& nzchng, Index* __restrict indr,
       l = iqinv[j];
       nzchng = nzchng + (nznew - nz);
 
-      // l above is the position of column j in q  (so j = q(l)).
+      // l above is the position of column j in q  (so j = q[l]).
       if (nz < nznew) {  // Column j has to move toward the end of q.
         do {
           next = nz + 1;
@@ -2404,8 +2404,8 @@ void lu1pq2(Index nzpiv, Index& nzchng, Index* __restrict indr,
 }
 
 // Port of lusol.f90: lu1pq3.
-// lu1pq3  looks at the permutation  iperm(*)  and moves any entries
-// to the end whose corresponding length  len(*)  is zero.
+// lu1pq3  looks at the permutation  iperm[*]  and moves any entries
+// to the end whose corresponding length  len[*]  is zero.
 void lu1pq3(Index n, const Index* __restrict len, Index* __restrict iperm,
             Index* __restrict iw, Index& nrank) {
 
@@ -2436,7 +2436,7 @@ void lu1pq3(Index n, const Index* __restrict len, Index* __restrict iperm,
 // (when reals is false or true respectively). On entry and exit, ltop is
 // the last position of the file (-1 if it is empty); ilast is the last row
 // (or column) moved.
-// luparm(26) (ncp) is incremented.
+// luparm[25] (ncp) is incremented.
 void lu1rec(Index n, bool reals, Index* __restrict luparm, Index& ltop, Index& ilast,
             Index lena, double* __restrict a, Index* __restrict ind,
             Index* __restrict lenc, Index* __restrict locc) {
@@ -2498,11 +2498,11 @@ void lu1rec(Index n, bool reals, Index* __restrict luparm, Index& ltop, Index& i
 }
 
 // Port of lusol.f90: lu1slk.
-// lu1slk  sets w(j) > 0 if column j is a unit vector.
+// lu1slk  sets w[j] > 0 if column j is a unit vector.
 // 21 Nov 2000: First version.  lu1fad needs it for TCP.
-//              Note that w(*) is nominally an output parameter,
+//              Note that w[*] is nominally an output parameter,
 //              but for efficiency we use it as workspace.
-// 12 Dec 2015: Only one slack per row is marked (markr(i) = i).
+// 12 Dec 2015: Only one slack per row is marked (markr[i] = i).
 void lu1slk(Index m, Index n, Index lena, const Index* __restrict q,
             const Index* __restrict iqloc, const double* __restrict a,
             const Index* __restrict indc, const Index* __restrict locc, Index& nslack,
@@ -2558,8 +2558,8 @@ static inline void dense_axpy(Index len, double t, const double* __restrict x,
 // lu1ful computes a dense (full) LU factorization of the
 // mleft by nleft matrix that remains to be factored at the
 // beginning of the nrowu-th pass through the main loop of lu1fad.
-// d_ points into a_ (d = a(lD), lD = lu1 - lenD): after D is copied to
-// a(1:lenD), the packed L and U can overwrite a(lD:lu1-1), read through d_, so
+// d_ points into a_ (d = a[lD], lD = lu1 - lenD): after D is copied to
+// a[0..lenD-1], the packed L and U can overwrite a[lD..lu1-1], read through d_, so
 // a_ and d_ are not __restrict.
 void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
             Index nleft, Index nrank, Index nrowu, Index& lenL, Index& lenU, Index& nsing,

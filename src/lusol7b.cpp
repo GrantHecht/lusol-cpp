@@ -15,12 +15,12 @@ using std::abs;
 // Port of lusol7b.f: lu7asv.
 // lu7asv (Add Sparse Vectors) sets  v  =  v  +  wmult * w,
 // where  v  and  w  are sparse vectors and  wmult  is a scalar.
-// v  is row  iv  of an  m by n  matrix  U  stored in  a(*), indr(*).
-// w  is stored in locations  lw1  thru  lw2  of  a(*), indr(*).
+// v  is row  iv  of an  m by n  matrix  U  stored in  a[*], indr[*].
+// w  is stored in locations  lw1  thru  lw2  of  a[*], indr[*].
 //
 // Assumptions...
 //
-// 1. There are at least  n  free locations of storage in  a(*), indr(*)
+// 1. There are at least  n  free locations of storage in  a[*], indr[*]
 //    beyond the current point  lrow.  This means that  v  can be moved
 //    to the end of storage if need be, and there is room for fill-in.
 //
@@ -66,8 +66,8 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
   atend = last == lrow;
 
   // ------------------------------------------------------------------
-  // First, modify existing elements  v(j)  if  w(j)  is nonzero,
-  // and flag those elements of  w  by setting  indc(*) = marker.
+  // First, modify existing elements  v[j]  if  w[j]  is nonzero,
+  // and flag those elements of  w  by setting  indc[*] = marker.
   // To facilitate removal of computed zeros, we work backwards
   // through the elements of  v  and replace negligible new elements
   // by the current last element of  v  (which will always be in the
@@ -156,7 +156,7 @@ L500:
 // a unit vector by a backward sweep of stabilized row operations
 // of the form
 //
-//    LSWEEP * c  =  c(iw) * e(iw).
+//    LSWEEP * c  =  c[iw] * e(iw).
 //
 // Elements  ip[kfirst+1],  ip[kfirst+2],  ...,  ip[klast]  of  c
 // are involved.  It is assumed that  (kfirst + 1) < klast.

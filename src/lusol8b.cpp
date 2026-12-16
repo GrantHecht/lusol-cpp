@@ -22,11 +22,11 @@ using std::abs;
 // The dimension of  A  is assumed to increase from  n-1  to  n
 // (not from  n  to  n+1).
 //
-// If  mode = 1,  v(*)  must contain  a(new).
-// If  mode = 2,  v(*)  must satisfy  L*v = a(new).
+// If  mode = 1,  v[*]  must contain  a(new).
+// If  mode = 2,  v[*]  must satisfy  L*v = a(new).
 // On exit,  L*v = a(new)  in both cases.
 //
-// The array  w(*)  is not used or altered.
+// The array  w[*]  is not used or altered.
 //
 // On entry, all elements of  locc  are assumed to be -1 (unmarked).
 // On a successful exit (inform ne 7), this will again be true.
@@ -71,11 +71,11 @@ void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restr
 
 // Port of lusol8b.f: lu8adr.
 // lu8adr  updates the LU factorization  A = L*U  when the vector
-// w(*)  is added to become the last row of  A  (row m-1).
+// w[*]  is added to become the last row of  A  (row m-1).
 // The dimension of  A  is assumed to increase from  m-1  to  m
 // (not from  m  to  m+1).
 //
-// w(*)  is not altered.
+// w[*]  is not altered.
 //
 // On entry, all elements of  locc  are assumed to be -1 (unmarked).
 // On a successful exit (inform ne 7), this will again be true.
@@ -190,7 +190,7 @@ L990:
 // Port of lusol8b.f: lu8dlc.
 // lu8dlc  updates the LU factorization  A = L*U  when column  jdel
 // is deleted.  The dimension of  A  decreases from  n  to  n-1.
-// The column permutation  iq(*)  and the column indices in  U
+// The column permutation  iq[*]  and the column indices in  U
 // are altered accordingly.
 //
 // NOTE:  The calling program must change  n  to  n-1.
@@ -302,7 +302,7 @@ L990:
 //       A(new)  =  A  -  e(idel) * w',
 //
 // followed by a renumbering that makes row  idel  the last row of  A
-// and shifts rows  idel + 1,  idel + 2,  ...,  m  one place up.
+// and shifts rows  idel + 1,  idel + 2,  ...,  m - 1  one place up.
 // Thus, row  idel  is replaced by the zero vector (rather than being
 // deleted), and is then cyclically permuted to the bottom of  A.
 // The dimensions of  A  do not alter, but  A  and  U  may become
@@ -310,9 +310,9 @@ L990:
 //
 // If  mode = 1,  the old row is assumed to be unknown.  It will be
 //                computed from the LU factors of  A.
-// If  mode = 2,  w(*)  must contain the old row.
+// If  mode = 2,  w[*]  must contain the old row.
 //
-// v(*)  is a work array of length  m.
+// v[*]  is a work array of length  m.
 //
 // On entry, all elements of  locc  are assumed to be -1 (unmarked).
 // On a successful exit (inform = 0), this will again be true.
@@ -430,12 +430,12 @@ L990:
 //                A  +  beta * v * w(transpose)
 // for the given scalar  beta  and vectors  v, w.
 //
-// If mode = 1, v(*) must contain the vector  v.
-//              On exit, v(*) will contain  y  satisfying  L*y = v.
+// If mode = 1, v[*] must contain the vector  v.
+//              On exit, v[*] will contain  y  satisfying  L*y = v.
 //
-// If MODE = 2, v(*) must already contain   y  satisfying  L*y = v.
+// If MODE = 2, v[*] must already contain   y  satisfying  L*y = v.
 //
-// In both cases, w(*) is unaltered.
+// In both cases, w[*] is unaltered.
 //
 // On entry, the elements of  locc  are assumed to be -1 (unmarked).
 // On a successful exit (inform ne 7), this will again be true.
@@ -538,7 +538,7 @@ L220:
   // Pack the nonzeros of  w  in pivotal order in front of  L.
   // (We will treat the packed  w  much like a normal row of  U.)
   // Set markers on  w  and initialize the corresponding
-  // elements of  indc(*),  which are later used by  lu7asv.
+  // elements of  indc[*],  which are later used by  lu7asv.
   // ------------------------------------------------------------------
   lfree = lena - lenl - 1;  // last free position before the L file
   minfre = n - kfirst;       // n + 1 - (kfirst + 1): columns kfirst .. n-1, plus one
@@ -716,31 +716,31 @@ L990:
 // mode1
 // -----
 //   0     w(old)  is assumed to be zero.
-//         w(*)    need not be set on entry, but will be altered.
+//         w[*]    need not be set on entry, but will be altered.
 //
 //   1     w(old)  is assumed to be unknown.  it will be computed
 //                 from the LU factors of  A.
-//         w(*)    need not be set on entry, but will be altered.
+//         w[*]    need not be set on entry, but will be altered.
 //
-//   2     w(*)    must contain  w(old).
+//   2     w[*]    must contain  w(old).
 //                 On exit, it will contain  w(old) - w(new).
 //
-//   3     w(*)    must contain  w(old) - w(new).  It is not altered.
-//                 wnew(*) is not used.
+//   3     w[*]    must contain  w(old) - w(new).  It is not altered.
+//                 wnew[*] is not used.
 //
-//   4     w(*)    must contain  w(new) - w(old).  It is not altered.
-//                 wnew(*) is not used.
+//   4     w[*]    must contain  w(new) - w(old).  It is not altered.
+//                 wnew[*] is not used.
 //
 // If  mode1 = 3 or 4,  mode2  is not used.  It may be set to 0 or 1.
 // Otherwise,  mode2  is used as follows.
 //
 // mode2
 // -----
-//   0     w(new)  is assumed to be zero.   wnew(*)  is not used.
+//   0     w(new)  is assumed to be zero.   wnew[*]  is not used.
 //
-//   1     wnew(*) must contain the new row.
+//   1     wnew[*] must contain the new row.
 //
-// v(*)    is a work array of length  m.
+// v[*]    is a work array of length  m.
 // On entry, all elements of  locc  are assumed to be -1 (unmarked).
 // On a successful exit (inform ne 7), this will again be true.
 //

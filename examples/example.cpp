@@ -30,7 +30,7 @@ int main() {
     indr[k] = col[k];  // column indices go in indr
   }
 
-  // Parameters (LUSOL's luparm(k) is luparm[k-1]); values as recommended by LUSOL.
+  // Parameters (luparm[k] is LUSOL's luparm(k+1)); values as recommended by LUSOL.
   std::vector<Index> luparm(30, 0);
   std::vector<double> parmlu(30, 0.0);
   const double eps = std::numeric_limits<double>::epsilon();

@@ -27,12 +27,12 @@ using std::abs;
 // If  mode1 = 1,  the old column need not have been zero.
 //
 // If  mode2 = 0,  the new column is taken to be zero.
-//                 v(*)  is not used or altered.
-// If  mode2 = 1,  v(*)  must contain the new column  a(new).
-//                 On exit,  v(*)  will satisfy  L*v = a(new).
-// If  mode2 = 2,  v(*)  must satisfy  L*v = a(new).
+//                 v[*]  is not used or altered.
+// If  mode2 = 1,  v[*]  must contain the new column  a(new).
+//                 On exit,  v[*]  will satisfy  L*v = a(new).
+// If  mode2 = 2,  v[*]  must satisfy  L*v = a(new).
 //
-// The array  w(*)  is not used or altered.
+// The array  w[*]  is not used or altered.
 //
 // On entry, all elements of  locc  are assumed to be -1 (unmarked).
 // On a successful exit (inform != 7), this will again be true.
@@ -111,7 +111,7 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   // ------------------------------------------------------------------
   // In general, the new column causes U to look like this:
   //
-  //             krep        n                 krep  n
+  //             krep       n-1                krep n-1
   //
   //            ....a.........          ..........a...
   //             .  a        .           .        a  .
@@ -121,12 +121,13 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   //                b.       .               .    a  .
   //                b .      .                .   a  .
   //                b  .     .                 .  a  .
-  //                b   ......                  ..a...  nrank
+  //                b   ......                  ..a...  nrank-1
   //                c                             c
   //                c                             c
-  //                c                             c     m
+  //                c                             c     m-1
   //
-  //    klast points to the last nonzero "a" or "b".
+  //    Labels are pivot positions (column n-1 of P U Q is q[n-1], row
+  //    nrank-1 is p[nrank-1]). klast points to the last nonzero "a" or "b".
   //    klast = -1 means all "a" and "b" entries are zero.
   // ------------------------------------------------------------------
   if (mode2 == 0) {
@@ -184,7 +185,7 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   //                b.       .
   //                b .      .
   //                b  .     .
-  //                b   ......  nrank
+  //                b   ......  nrank-1
   //
   // If krep == klast, there are no "b"s, but the last "a" still
   // has to be moved to the front of row krep (by lu7for).

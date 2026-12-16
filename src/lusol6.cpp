@@ -207,7 +207,7 @@ void lu6U(Index& inform, Index m, Index n, double* __restrict v, double* __restr
   nrank1 = nrank;  // first position beyond the rank
   resid = kZero;
 
-  // Find the first nonzero in v(1:nrank), counting backwards.
+  // Find the last nonzero of v in rows p[0..nrank-1], counting backwards.
   for (klast = nrank - 1; klast >= 0; --klast) {
     i = p[klast];
     if (abs(v[i]) > small) break;
@@ -279,7 +279,7 @@ void lu6Ut(Index& inform, Index m, Index n, double* __restrict v, double* __rest
   }
 
   // Do the forward-substitution, skipping columns of U(transpose)
-  // when the associated element of w(*) is negligible.
+  // when the associated element of w[*] is negligible.
   for (k = 0; k < nrank; ++k) {
     i = p[k];
     j = q[k];
@@ -317,8 +317,8 @@ void lu6Ut(Index& inform, Index m, Index n, double* __restrict v, double* __rest
 // Port of lusol.f90: lu6LD.
 // lu6LD  assumes lu1fac has computed factors A = LU of a
 // symmetric definite or quasi-definite matrix A,
-// using Threshold Symmetric Pivoting (TSP),   luparm(6) = 3,
-// or    Threshold Diagonal  Pivoting (TDP),   luparm(6) = 4.
+// using Threshold Symmetric Pivoting (TSP),   luparm[5] = 3,
+// or    Threshold Diagonal  Pivoting (TDP),   luparm[5] = 4.
 // It also assumes that no updates have been performed.
 // In such cases,  U = D L', where D = diag(U).
 // lu6LD solves L D v = v(input)    if mode = 1,
@@ -376,19 +376,19 @@ void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v, In
 // (Other modes not yet implemented.)
 //
 // The important input parameters are
-//   luparm(6) = 1 if TRP,  keepLU = luparm(8),
-//   Utol1 = parmlu(4),  Utol2 = parmlu(5),
+//   luparm[5] = 1 if TRP,  keepLU = luparm[7],
+//   Utol1 = parmlu[3],  Utol2 = parmlu[4],
 // and the significant output parameters are
-//   inform = luparm(10), nsing = luparm(11), jsing = luparm(12),
-//   jumin = luparm(19), Lmax = parmlu(11), Umax = parmlu(12),
-//   DUmax = parmlu(13), DUmin = parmlu(14), and w(*).
+//   inform = luparm[9], nsing = luparm[10], jsing = luparm[11],
+//   jumin = luparm[18], Lmax = parmlu[10], Umax = parmlu[11],
+//   DUmax = parmlu[12], DUmin = parmlu[13], and w[*].
 //
 // In general, w[j] is set to the maximum absolute element in column j
 // of U.  However, if the corresponding diagonal of U is small in
 // absolute terms or relative to w[j] (as judged by Utol1, Utol2), then
 // w[j] is changed to - w[j].
 //
-// 12 Dec 2015: nslack ensures slacks are kept with w(j) > 0.
+// 12 Dec 2015: nslack ensures slacks are kept with w[j] > 0.
 void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, Index lena,
             Index* __restrict luparm, double* __restrict parmlu,
             const double* __restrict a, const Index* __restrict indc,
@@ -422,7 +422,7 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
   DUmax = kZero;
   DUmin = 1.0e+30;
 
-  // w(j) is already set by lu1slk.
+  // w[j] is already set by lu1slk.
   if (keepLU) {
     // --------------------------------------------------------------
     // Find  Lmax.
@@ -432,7 +432,7 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
     }
 
     // --------------------------------------------------------------
-    // Find Umax and set w(j) = maximum element in j-th column of U.
+    // Find Umax and set w[j] = maximum element in j-th column of U.
     // --------------------------------------------------------------
     for (k = nslack; k < nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
       i = p[k];
@@ -467,7 +467,7 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
   } else {
     // --------------------------------------------------------------
     // keepLU = 0.
-    // Only diag(U) is stored.  Set w(*) accordingly.
+    // Only diag(U) is stored.  Set w[*] accordingly.
     // Find DUmax and DUmin, the extreme diagonals of U.
     // --------------------------------------------------------------
     ldiagU = lena - n;
@@ -485,7 +485,7 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
   }
 
   // --------------------------------------------------------------
-  // Negate w(j) if the corresponding diagonal of U is
+  // Negate w[j] if the corresponding diagonal of U is
   // too small in absolute terms or relative to the other elements
   // in the same column of  U.
   //

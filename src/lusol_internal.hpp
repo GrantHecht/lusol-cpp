@@ -5,9 +5,16 @@
 // Internal declarations shared by the translation units of the port.
 //
 // Conventions used throughout the port (see also README.md):
-//  * Array parameters are raw pointers to the first element. During the
-//    conversion to 0-based indexing (stage 2) the remaining 1-based
-//    accesses are written x[i - 1] until they are converted.
+//  * Array parameters are raw pointers to the first element, and every
+//    index is 0-based: array contents, positions in a/indc/indr, pivot
+//    positions k in p and q, and the index arguments. Where LUSOL uses 0
+//    for "none" (no column, not marked, a free slot, an empty file) the
+//    port uses -1. Counts (lengths, nrank, lenL, lenU) are as in LUSOL, so
+//    the last pivot is at position nrank-1 and the L file occupies
+//    positions lena-lenL .. lena-1. Arrays indexed by a count c = 1..n
+//    (lu1pq1's num and loc, and lu1fad's iploc and iqloc, which are indexed
+//    by the number of nonzeros of a row or column) are accessed as
+//    x[c - 1]: c is a count, not an index.
 //  * Pointer parameters carry `__restrict`, reflecting Fortran's rule that
 //    a dummy argument that is modified does not alias another one.
 //  * Labels and `goto` follow the Fortran control flow where that keeps

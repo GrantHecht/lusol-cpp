@@ -57,18 +57,18 @@ void check_lu1fac_args(Index m, Index n, Index nelem, Index lena, const Index* l
   need(r, "ipinv", ipinv);
   need(r, "iqinv", iqinv);
   need(r, "w", w);
-  // luparm(6): the reference implements 0 (TPP), 1 (TRP), 2 (TCP), 3 (TSP).
+  // luparm[5]: the reference implements 0 (TPP), 1 (TRP), 2 (TCP), 3 (TSP).
   // Any other value makes lu1fac address a(0) when it lays out its work
   // arrays, so it is rejected here.
   const Index lpiv = luparm[5];
   if (lpiv < 0 || lpiv > 3) {
-    fail(r, "luparm(6) = " + std::to_string(lpiv) + " must be 0 (TPP), 1 (TRP), 2 (TCP) or 3 (TSP)");
+    fail(r, "luparm[5] (pivoting option) = " + std::to_string(lpiv) + " must be 0 (TPP), 1 (TRP), 2 (TCP) or 3 (TSP)");
   }
   // TSP is defined for symmetric matrices only. On rectangular input
   // lusol.f90's lu1fac can return inform 0 with factors that do not
   // reproduce A, or that hold an out-of-range row index.
   if (lpiv == 3 && m != n) {
-    fail(r, "luparm(6) = 3 (TSP) needs a square matrix, got m = " + std::to_string(m) +
+    fail(r, "luparm[5] = 3 (TSP) needs a square matrix, got m = " + std::to_string(m) +
                 ", n = " + std::to_string(n));
   }
   // TRP and TCP carve m (resp. n) entries off the end of a, indc, indr.

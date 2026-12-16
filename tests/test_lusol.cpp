@@ -371,7 +371,7 @@ void test_errors() {
         }),
         "nelem > lena rejected");
   f.luparm[5] = 4;
-  check(throws([&] { f.factor(Dense(3, 3)); }), "luparm(6) = 4 (TDP, not implemented) rejected");
+  check(throws([&] { f.factor(Dense(3, 3)); }), "luparm[5] = 4 (TDP, not implemented) rejected");
   f.luparm[5] = 0;
   f.factor(random_sparse(3, 3, 0.5, true));
   std::vector<double> v(3), wv(3);

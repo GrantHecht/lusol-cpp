@@ -100,7 +100,7 @@ L200:
   // mode = 3 or 5.    set  v = U*w.
   // ==================================================================
 
-  // Find the last nonzero in  w(*).
+  // Find the last nonzero in  w[*].
   // (If there is none, the loop leaves klast = -1.)
 L300:
   for (klast = n - 1; klast >= 0; --klast) {
@@ -137,7 +137,7 @@ L320:
   // mode = 4.    set  w = U(transpose)*v.
   // ==================================================================
 
-  // Find the last nonzero in  v(*).
+  // Find the last nonzero in  v[*].
 L400:
   for (klast = m - 1; klast >= 0; --klast) {
     i = ip[klast];

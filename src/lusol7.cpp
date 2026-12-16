@@ -16,13 +16,13 @@ using std::max;
 using std::min;
 
 // Port of lusol.f90: lu7add.
-// lu7add  inserts the first nrank elements of the vector v(*)
+// lu7add  inserts the elements v[p[k]], k = 0..nrank-1, of the vector v
 // as column jadd of U.  We know that U does not yet have any nonzeros
 // in column jadd.
 // inform = 0 if successful, = 7 if not enough storage.
 // klast is the last position k such that v[p[k]] was nonzero (-1 if
 // there is none); vnorm
-// is the sum of |v(i)| over those entries.
+// is the sum of |v[i]| over those entries.
 void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indr,
@@ -114,7 +114,7 @@ void lu7cyc(Index kfirst, Index klast, Index* __restrict p) {
 }
 
 // Port of lusol.f90: lu7elm.
-// lu7elm  eliminates the subdiagonal elements of a vector  v(*),  where
+// lu7elm  eliminates the subdiagonal elements of a vector  v[*],  where
 // L*v = y for some vector y.
 // If  jelm >= 0,  y  has just become column  jelm  of the matrix  A.
 // lu7elm  should not be called unless  m  is greater than  nrank.
@@ -173,7 +173,7 @@ void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena
   if (kmax == -1) goto L900;
 
   // ------------------------------------------------------------------
-  // Remove  vmax  by overwriting it with the last packed  v(i).
+  // Remove  vmax  by overwriting it with the last packed  v[i].
   // Then set the multipliers in  L  for the other elements.
   // ------------------------------------------------------------------
   imax = p[kmax];
@@ -221,23 +221,23 @@ L970:
 
 // Port of lusol.f90: lu7for.
 // lu7for  (forward sweep) updates the LU factorization  A = L*U
-// when row  iw = p(klast)  of  U  is eliminated by a forward
+// when row  iw = p[klast]  of  U  is eliminated by a forward
 // sweep of stabilized row operations, leaving  p*U*q  upper triangular.
 //
 // The row permutation  p  is updated to preserve stability and/or
 // sparsity.  The column permutation  q  is not altered.
 //
-// kfirst  is such that row p(kfirst) is the first row involved
+// kfirst  is such that row p[kfirst] is the first row involved
 // in eliminating row  iw.  (Hence,  kfirst  marks the first nonzero
 // in row  iw  in pivotal order.)  If  kfirst  is unknown it may be
 // input as  0.
 //
-// klast   is such that row p(klast) is the row being eliminated.
+// klast   is such that row p[klast] is the row being eliminated.
 // klast   is not altered.
 //
 // lu7for  should be called only if  kfirst <= klast.
 // If  kfirst = klast,  there are no nonzeros to eliminate, but the
-// diagonal element of row p(klast) may need to be moved to the
+// diagonal element of row p[klast] may need to be moved to the
 // front of the row.
 //
 // On exit,  diag  contains the new diagonal of row  iw  if  inform = 0,
@@ -583,8 +583,8 @@ void lu7rnk(Index m, Index n, Index jsing, Index lena, double* __restrict parmlu
   }
 
   // Find which column that guy is in (in pivotal order).
-  // Interchange him with column nrank, then move him to be
-  // the new diagonal at the front of row nrank.
+  // Interchange him with the column in position nrank-1, then move him to
+  // be the new diagonal at the front of row iw = p[nrank-1].
   diag = a[lmax];
   jmax = indr[lmax];
 
@@ -617,7 +617,7 @@ void lu7rnk(Index m, Index n, Index jsing, Index lena, double* __restrict parmlu
 L400:
   inform = -1;
   nrank = nrank - 1;
-  if (lenw > 0) {  // Delete row nrank from U.
+  if (lenw > 0) {  // Delete row iw (formerly in position nrank-1) from U.
     lenU = lenU - lenw;
     lenr[iw] = 0;
     for (l = l1; l <= l2; ++l) {
