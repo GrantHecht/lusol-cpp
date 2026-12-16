@@ -818,7 +818,8 @@ void test_lu7asv_fill_at_end() {
 // Tall matrix at full column rank: replacing a column with one that has
 // entries below the triangle raises nrank to n+1 inside lu8rpc; the column
 // permutation must stop at position n (lusol.f90 cycled q through q(n+1)).
-// The same state arises in lu8mod (via lu8dlr, lu8rpr).
+// lu8mod on a tall matrix at nrank = n is checked as well; its accesses to
+// q stay within 1..n in the reference too.
 void test_tall_full_rank_updates() {
   for (Index piv = 0; piv <= 2; ++piv) {
     Dense A(4, 1);
