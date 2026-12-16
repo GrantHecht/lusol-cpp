@@ -272,8 +272,11 @@ complete; the interface is still temporary (see [Interface](#interface-1)).**
   mode; and long sequences of mixed updates. Against the reference with the
   corrections listed under [Differences from LUSOL](#differences-from-lusol)
   applied, the port's factors, solves, statistics and return codes were
-  bitwise identical on all 2.4 million operations of six runs (three seeds,
-  two problem scales; 1402 or 2774 cases per run). Against the unmodified
+  bitwise identical on all 2.9 million operations of six runs (three seeds,
+  two problem scales; 1447 or about 2820 cases per run). A factorization
+  that runs out of storage is compared as such and then, unless the case is
+  about storage, repeated with more room, so that the case's solves and
+  updates run on complete factors. Against the unmodified
   reference they were identical on every operation compared, that is, on
   every operation before a case first reaches one of those defects.
 * Where `L*U` differs from `A` by more than `1e-8` relative to `A` (in both
