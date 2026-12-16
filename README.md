@@ -163,8 +163,14 @@ storage, status enums) in place of the arrays and `luparm`/`parmlu` below.
 routine of the same name, as exported by the reference's C interface
 (`clusol.h`): integers are `lusol::Index` (`std::int64_t`, as in the reference
 build), arrays are passed as pointers to their first element, and every index
-stored in an array is **1-based**, exactly as in LUSOL. For example
-`luparm[5]` is LUSOL's `luparm(6)`. As in LUSOL, the caller provides arrays of
+is **0-based**: the row and column numbers in `indc`, `indr`, `p`, `q`, the
+positions in `locc`, `locr`, `iploc`, `iqloc`, `ipinv`, `iqinv`, the index
+arguments (`jrep`, `jdel`, `idel`, `irep`) and the index entries of `luparm`
+(`luparm(12)` jsing, `luparm(19)` jumin, `luparm(25)` lrow). Where LUSOL uses 0
+for "none" (no column, an empty row file), the port uses -1. Counts (lengths,
+rank, number of entries) are unchanged. The parameter arrays keep LUSOL's
+numbering of their entries: `luparm[5]` is LUSOL's `luparm(6)`. As in LUSOL,
+the caller provides arrays of
 the documented lengths. The meaning of each parameter and return code is
 summarized in `include/lusol/lusol.hpp` and documented in full in the
 reference source.
@@ -172,7 +178,7 @@ reference source.
 ```cpp
 #include <lusol/lusol.hpp>
 
-// a, indc, indr (length lena) hold the nelem entries (aij, i, j), 1-based;
+// a, indc, indr (length lena) hold the nelem entries (aij, i, j), 0-based;
 // luparm/parmlu (30 each) hold the parameters (see examples/example.cpp).
 lusol::Index inform = 0;
 lusol::lu1fac(m, n, nelem, lena, luparm, parmlu, a, indc, indr, p, q,

@@ -12,9 +12,17 @@
 // Conventions of the routine-level interface
 // ------------------------------------------
 //  * Every array argument is a pointer to the FIRST element of the
-//    corresponding LUSOL array, and every index stored in or read from an
-//    array is 1-based, exactly as in LUSOL. For example luparm[5] is
-//    LUSOL's luparm(6), and p[0] = 3 means LUSOL's p(1) = 3.
+//    corresponding LUSOL array, and every index is 0-based: rows are
+//    0..m-1, columns 0..n-1, positions in a/indc/indr 0..lena-1. This
+//    holds for the contents of indc, indr, p, q, locc, locr, iploc, iqloc,
+//    ipinv, iqinv, for the index arguments jrep, jdel, idel, irep, and for
+//    the index entries of luparm: luparm(12) jsing, luparm(19) jumin,
+//    luparm(25) lrow (the last used position of the row file). Where LUSOL
+//    uses 0 for "none" (no column; an empty row file), the port uses -1.
+//    Counts (lengths, rank, numbers of entries) are as in LUSOL.
+//  * The parameter arrays keep LUSOL's numbering of their entries:
+//    luparm[5] is LUSOL's luparm(6). Comments below use LUSOL's names
+//    luparm(k), parmlu(k) for luparm[k-1], parmlu[k-1].
 //  * luparm has 30 entries and parmlu has 30 entries.
 //  * a, indc, indr have length lena; p, lenr, locr, iqloc, ipinv have
 //    length m; q, lenc, locc, iploc, iqinv, w have length n (as in LUSOL).

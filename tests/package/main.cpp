@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MIT OR BSD-3-Clause
+// Consumer of the installed package: factorize a 2 x 2 matrix, check the
+// rank and the permutations, and solve A x = b.
+#include <cmath>
 #include <vector>
 
 #include "lusol/lusol.hpp"
 
 int main() {
   using lusol::Index;
-  const Index lena = 100;
-  std::vector<double> a(lena), w(1), parmlu(30, 0.0);
-  std::vector<Index> indc(lena), indr(lena), luparm(30, 0), v1(1), v2(1), v3(1), v4(1), v5(1),
-      v6(1), v7(1), v8(1), v9(1), v10(1);
-  a[0] = 2.0;
-  indc[0] = 1;
-  indr[0] = 1;
+  const Index m = 2, n = 2, lena = 100;
+  // A = [ 2 0 ; 1 3 ] as (value, row, column) triples, 0-based.
+  std::vector<double> a(lena), w(n), parmlu(30, 0.0);
+  std::vector<Index> indc(lena), indr(lena), luparm(30, 0), p(m), q(n), lenc(n), lenr(m),
+      locc(n), locr(m), iploc(n), iqloc(m), ipinv(m), iqinv(n);
+  a[0] = 2.0, indc[0] = 0, indr[0] = 0;
+  a[1] = 1.0, indc[1] = 1, indr[1] = 0;
+  a[2] = 3.0, indc[2] = 1, indr[2] = 1;
   luparm[2] = 5;
   luparm[7] = 1;
   parmlu[0] = 10.0;
@@ -23,8 +27,16 @@ int main() {
   parmlu[6] = 0.3;
   parmlu[7] = 0.5;
   Index inform = -1;
-  lusol::lu1fac(1, 1, 1, lena, luparm.data(), parmlu.data(), a.data(), indc.data(), indr.data(),
-                v1.data(), v2.data(), v3.data(), v4.data(), v5.data(), v6.data(), v7.data(),
-                v8.data(), v9.data(), v10.data(), w.data(), inform);
-  return inform == 0 ? 0 : 1;
+  lusol::lu1fac(m, n, 3, lena, luparm.data(), parmlu.data(), a.data(), indc.data(), indr.data(),
+                p.data(), q.data(), lenc.data(), lenr.data(), locc.data(), locr.data(),
+                iploc.data(), iqloc.data(), ipinv.data(), iqinv.data(), w.data(), inform);
+  if (inform != 0 || luparm[15] != 2) return 1;  // nrank
+  if (p[0] + p[1] != 1 || p[0] * p[1] != 0 || q[0] + q[1] != 1 || q[0] * q[1] != 0) return 2;
+  // Solve A x = b with b = A (1, 1)' = (2, 4)'.
+  std::vector<double> v = {2.0, 4.0}, x(n);
+  lusol::lu6sol(5, m, n, v.data(), x.data(), lena, luparm.data(), parmlu.data(), a.data(),
+                indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
+                locc.data(), locr.data(), inform);
+  if (inform != 0 || std::abs(x[0] - 1.0) > 1e-14 || std::abs(x[1] - 1.0) > 1e-14) return 3;
+  return 0;
 }
