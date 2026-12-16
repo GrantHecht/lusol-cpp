@@ -899,6 +899,18 @@ void test_tsp_rectangular() {
   check(threw, "TSP on a rectangular matrix is rejected");
 }
 
+// nwh/lusol#6: TRP on a matrix with zero columns.
+void test_trp_zero_columns() {
+  Dense A(3, 5);
+  A(0, 0) = 1.0;
+  A(1, 3) = 1.0;
+  A(2, 4) = 1.0;
+  LU f(3, 5, 200, 5, 1);
+  f.exact();
+  check(f.factor(A) == 1 && f.nrank() == 3, "issue 6: TRP with zero columns");
+  check(trapezoid_ok(f) && factor_error(f, A) < 1e-15, "issue 6: LU = A");
+}
+
 // nwh/lusol#7: rows added to a rank-deficient factorization, then one
 // deleted: lu8dlr lost the rank through the lu8mod defect nwh/lusol#9
 // (see test_lu8mod_below_rank).
@@ -971,6 +983,7 @@ int main(int argc, char** argv) {
   run("test_tsp_no_diagonal_pivot", test_tsp_no_diagonal_pivot);
   run("test_tsp_rectangular", test_tsp_rectangular);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
+  run("test_trp_zero_columns", test_trp_zero_columns);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
