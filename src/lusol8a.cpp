@@ -155,6 +155,11 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     }
   }
 
+  // U has no rows and the new column had no entry larger than small
+  // (lu7add and lu7elm found none): the rank stays 0 and U stays empty.
+  // lusol.f90 goes on to swap q(krep) with q(nrank) = q(0) and reads p(0).
+  if (nrank == 0) goto L900;
+
   if (nrank < n) {
     // The column rank is low.
     //

@@ -133,6 +133,13 @@ one, and has a regression test in `tests/test_lusol.cpp`.
 * **`lu8dlc` with `nrank = 0`** (`lusol8b.f:321`). With no rows in `U`,
   `lu8dlc` still calls `lu7for` and `lu7rnk`, which read `ip(0)` and set
   `nrank = -1`. The port returns `inform = 0` with `nrank = 0`.
+* **`lu8rpc` and `lu8adc` with `nrank = 0`** (`lusol.f90:6430-6431`,
+  `q(krep) = q(nrank)`; the same in `lusol_util.f`, which `lu8adc` calls).
+  When `U` has no rows and the new column has no entry larger than `small`
+  (a zero column, for example), `lu7elm` leaves `nrank = 0`, and `lu8rpc` goes
+  on to swap `q(krep)` with `q(0)`, write `q(0)` and read `p(0)`. The port
+  returns `inform = 0` (rank unchanged, as documented) with `U` still empty and
+  `diag = vnorm = 0`.
 * **`lu1fac` with TSP: no diagonal pivot** (`lusol.f90:1353`). When the
   sparse phase finds no acceptable diagonal pivot it exits normally, and
   `lu1fac` returns `inform = 0` or `1` with factors that do not reproduce `A`.

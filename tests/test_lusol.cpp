@@ -876,6 +876,78 @@ void test_lu8dlc_rank_zero() {
   check(inform == 2 && f.nrank() == 1 && factor_error(f, B) < 1e-14, "lu8dlc rank 0: later lu8rpc");
 }
 
+// lu8rpc and lu8adc on a factorization of rank 0 with a new column that
+// is zero, or has no entry larger than small (lusol.f90 swapped q(krep)
+// with q(0) and read p(0)). The rank stays 0: inform 0, U stays empty.
+void test_lu8rpc_rank_zero() {
+  auto rpc = [](LU& f, Index mode1, Index mode2, Index jrep, std::vector<double>& v,
+                double& diag, double& vnorm) {
+    std::vector<double> wv(static_cast<size_t>(f.n), 0.0);
+    Index inform = -99;
+    lusol::lu8rpc(mode1, mode2, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
+                  f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                  f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
+                  inform, diag, vnorm);
+    return inform;
+  };
+  auto q_is_perm = [](const LU& f) {
+    std::vector<Index> qs(f.q.begin(), f.q.begin() + f.n);
+    std::sort(qs.begin(), qs.end());
+    for (Index k = 0; k < f.n; ++k)
+      if (qs[static_cast<size_t>(k)] != k + 1) return false;
+    return true;
+  };
+  struct Case {
+    const char* name;
+    Index mode1, mode2, jrep;
+    double v1;    // v = (0, v1, 0)
+    bool tiny;    // A has one entry <= small (dropped by lu1fac)
+  };
+  const Case cases[] = {{"zero A, mode1 1, mode2 1", 1, 1, 2, 0.0, false},
+                        {"zero A, mode1 1, mode2 2", 1, 2, 2, 0.0, false},
+                        {"zero A, mode1 0, mode2 1", 0, 1, 3, 0.0, false},
+                        {"zero A, v <= small", 1, 1, 1, 1e-14, false},
+                        {"A = 1e-300 e1 e1', mode2 2", 1, 2, 3, 0.0, true}};
+  for (const Case& c : cases) {
+    const std::string tag = std::string("lu8rpc rank 0 (") + c.name + "): ";
+    Dense A(3, 3);
+    if (c.tiny) A(0, 0) = 1e-300;
+    LU f(3, 3, 200, 3, 0);
+    f.exact();
+    check(f.factor(A) == 1 && f.nrank() == 0, tag + "factor");
+    std::vector<double> v{0.0, c.v1, 0.0};
+    double diag = -1, vnorm = -1;
+    const Index inform = rpc(f, c.mode1, c.mode2, c.jrep, v, diag, vnorm);
+    check(inform == 0 && f.nrank() == 0 && f.luparm[9] == 0, tag + "inform 0, nrank 0");
+    check(diag == 0.0 && vnorm == 0.0, tag + "diag = vnorm = 0");
+    check(q_is_perm(f) && f.storage_ok() && f.stored_U() == 0, tag + "q, storage");
+    // The factors are still usable: a later replacement raises the rank.
+    Dense B(3, 3);
+    B(1, 1) = 5.0;
+    std::vector<double> v2{0.0, 5.0, 0.0};
+    check(rpc(f, 1, 1, 2, v2, diag, vnorm) == 2 && f.nrank() == 1 &&
+              factor_error(f, B) < 1e-14,
+          tag + "later lu8rpc");
+  }
+  {  // lu8adc: a zero third column added to a 3 x 2 zero matrix.
+    LU f(3, 2, 200, 3, 0);
+    f.exact();
+    check(f.factor(Dense(3, 2)) == 1 && f.nrank() == 0, "lu8adc rank 0: factor");
+    f.n = 3;
+    f.exact();
+    std::vector<double> v(3, 0.0), wv(3, 0.0);
+    Index inform = -99;
+    double diag = -1, vnorm = -1;
+    lusol::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+                  f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
+                  f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag,
+                  vnorm);
+    check(inform == 0 && f.nrank() == 0 && diag == 0.0 && vnorm == 0.0,
+          "lu8adc rank 0: inform 0, nrank 0");
+    check(q_is_perm(f) && f.storage_ok() && f.stored_U() == 0, "lu8adc rank 0: q, storage");
+  }
+}
+
 // TSP: no acceptable diagonal pivot gives inform 9, as documented
 // (lusol.f90 returned 1 with factors that do not reproduce A).
 void test_tsp_no_diagonal_pivot() {
@@ -980,6 +1052,7 @@ int main(int argc, char** argv) {
   run("test_lu7asv_fill_at_end", test_lu7asv_fill_at_end);
   run("test_tall_full_rank_updates", test_tall_full_rank_updates);
   run("test_lu8dlc_rank_zero", test_lu8dlc_rank_zero);
+  run("test_lu8rpc_rank_zero", test_lu8rpc_rank_zero);
   run("test_tsp_no_diagonal_pivot", test_tsp_no_diagonal_pivot);
   run("test_tsp_rectangular", test_tsp_rectangular);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
