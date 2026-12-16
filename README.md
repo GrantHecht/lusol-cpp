@@ -192,6 +192,10 @@ Some behaviour of LUSOL that the port keeps, and that callers should know
   each factor of a product, not with the product: `lu8mod` (and `lu8dlr`,
   `lu8rpr`) skips `beta*y(i)*w(j)`, `y = L\v`, when `|w(j)|` or `|y(i)|` is
   at most `small`, however large the product.
+* `lu1fac` sets `w(j) <= 0` for the columns that appear dependent: those
+  without a pivot and those whose diagonal is small (`Utol1`, `Utol2`). The
+  latter keep their row in `U`; a pivot of the dense phase is stored even
+  when it is 0.0.
 
 ## Building
 

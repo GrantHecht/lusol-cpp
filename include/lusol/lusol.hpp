@@ -36,7 +36,11 @@
 //  * After lu1fac with inform 0 or 1, L*U = A up to rounding, except
 //    that entries of size <= parmlu(3) (small) are dropped. With
 //    inform 1, rows nrank+1..m of P*U*Q are empty; w(j) <= 0 flags the
-//    columns that did not get a pivot.
+//    columns that appear dependent on the others, as in lu1fac's
+//    documentation: those in positions nrank+1..n and those whose
+//    diagonal |d| <= Utol1 or |d| <= Utol2 * max|U(:,j)|. The latter keep
+//    their row of U, and a pivot of the dense phase (lu1ful) is stored
+//    even when it is 0.0.
 //  * After an update (lu8adc, lu8adr, lu8dlc, lu8dlr, lu8mod, lu8rpc,
 //    lu8rpr) with inform -1, 0, 1 or 2, the factors are consistent and
 //    L*U = A - E, where A is the updated matrix and E collects what the
