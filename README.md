@@ -43,8 +43,11 @@ part of this port.
 
 The port follows LUSOL's arithmetic operation for operation, so on valid input
 where the reference is well defined it returns bitwise the same factors and
-statistics as the reference built with the same compiler. It differs where
-noted below. Each correction cites the reference source (`lusol.f90`,
+statistics as the reference built with the same compiler. This was tested on
+x86-64 (GCC and Clang with gfortran, `-O3`, no `-march`), where no fused
+multiply-add is generated; where the compilers contract `a*b + c` into an FMA
+(for example with `-march=native`, or on arm64) the two can round differently.
+It differs where noted below. Each correction cites the reference source (`lusol.f90`,
 `lusol7b.f`, `lusol8b.f` of LUSOL at commit `e35b66d`), says what goes wrong
 there and what the port does instead, links the upstream report when there is
 one, and has a regression test in `tests/test_lusol.cpp`.
