@@ -48,7 +48,7 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
     minfre = leni + 1;
     nfree = lena - lenL - lrow;
     if (nfree < minfre) {
-      lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+      lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
       nfree = lena - lenL - lrow;
       if (nfree < minfre) goto L970;
     }
@@ -145,7 +145,7 @@ void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena
   minfre = m - nrank;
   nfree = lena - lenL - lrow;
   if (nfree < minfre) {
-    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     nfree = lena - lenL - lrow;
     if (nfree < minfre) goto L970;
   }
@@ -279,7 +279,7 @@ L100:
   minfre = n + 1;
   nfree = lena - lenL - lrow;
   if (nfree < minfre) {
-    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     lw1 = locr[iw - 1];
     lw2 = lw1 + lenw - 1;
     nfree = lena - lenL - lrow;
@@ -520,7 +520,7 @@ L950:
   limit = static_cast<Index>(Uspace * static_cast<double>(static_cast<float>(lenU))) + m + n +
           1000;
   if (lrow > limit) {
-    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   }
   return;
 

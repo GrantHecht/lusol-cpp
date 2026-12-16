@@ -37,17 +37,6 @@ void shift_index_contents(Index d, Index m, Index n, Index lena, Index* luparm, 
 
 }  // namespace detail
 
-void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index* iploc, Index* iqloc, Index* ipinv, Index* iqinv, double* w, Index& inform) {
-  detail::shift_index_contents(+1, m, n, lena, luparm, indc, indr, p, q, locc, locr, iploc, iqloc, ipinv, iqinv);
-  try {
-    lu1fac_1b(m, n, nelem, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv, w, inform);
-  } catch (...) {
-    detail::shift_index_contents(-1, m, n, lena, luparm, indc, indr, p, q, locc, locr, iploc, iqloc, ipinv, iqinv);
-    throw;
-  }
-  detail::shift_index_contents(-1, m, n, lena, luparm, indc, indr, p, q, locc, locr, iploc, iqloc, ipinv, iqinv);
-}
-
 void lu6sol(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm, double* parmlu, const double* a, const Index* indc, const Index* indr, const Index* p, const Index* q, const Index* lenc, const Index* lenr, const Index* locc, const Index* locr, Index& inform) {
   detail::shift_index_contents(+1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
   try {

@@ -124,6 +124,9 @@ void lu1pq3(Index n, const Index* __restrict len, Index* __restrict iperm,
 void lu1rec(Index n, bool reals, Index* __restrict luparm, Index& ltop, Index& ilast,
             Index lena, double* __restrict a, Index* __restrict ind,
             Index* __restrict lenc, Index* __restrict locc);
+void lu1rec_1b(Index n, bool reals, Index* __restrict luparm, Index& ltop, Index& ilast,
+            Index lena, double* __restrict a, Index* __restrict ind,
+            Index* __restrict lenc, Index* __restrict locc);
 
 void lu1slk(Index m, Index n, Index lena, const Index* __restrict q,
             const Index* __restrict iqloc, const double* __restrict a,
@@ -277,7 +280,6 @@ void shift_index_contents(Index d, Index m, Index n, Index lena, Index* luparm, 
 // TEMPORARY (conversion to 0-based indexing): the not yet converted bodies of
 // the public routines, on 1-based index contents (lusol_shift.cpp).
 namespace lusol {
-void lu1fac_1b(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index* iploc, Index* iqloc, Index* ipinv, Index* iqinv, double* w, Index& inform);
 void lu6sol_1b(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm, double* parmlu, const double* a, const Index* indc, const Index* indr, const Index* p, const Index* q, const Index* lenc, const Index* lenr, const Index* locc, const Index* locr, Index& inform);
 void lu6mul_1b(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm, double* parmlu, const double* a, const Index* indc, const Index* indr, const Index* p, const Index* q, const Index* lenc, const Index* lenr, const Index* locc, const Index* locr);
 void lu8rpc_1b(Index mode1, Index mode2, Index m, Index n, Index jrep, double* v, double* w, Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform, double& diag, double& vnorm);

@@ -383,10 +383,10 @@ void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v, In
 //   jumin = luparm(19), Lmax = parmlu(11), Umax = parmlu(12),
 //   DUmax = parmlu(13), DUmin = parmlu(14), and w(*).
 //
-// In general, w(j) is set to the maximum absolute element in the j-th
-// column of U.  However, if the corresponding diagonal of U is small in
-// absolute terms or relative to w(j) (as judged by Utol1, Utol2), then
-// w(j) is changed to - w(j).
+// In general, w[j] is set to the maximum absolute element in column j
+// of U.  However, if the corresponding diagonal of U is small in
+// absolute terms or relative to w[j] (as judged by Utol1, Utol2), then
+// w[j] is changed to - w[j].
 //
 // 12 Dec 2015: nslack ensures slacks are kept with w(j) > 0.
 void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, Index lena,
@@ -417,8 +417,8 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
   Lmax = kZero;
   Umax = kZero;
   nsing = 0;
-  jsing = 0;
-  jumin = 0;
+  jsing = -1;
+  jumin = -1;
   DUmax = kZero;
   DUmin = 1.0e+30;
 
@@ -427,22 +427,22 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
     // --------------------------------------------------------------
     // Find  Lmax.
     // --------------------------------------------------------------
-    for (l = lena + 1 - lenL; l <= lena; ++l) {
-      Lmax = max(Lmax, abs(a[l - 1]));
+    for (l = lena - lenL; l < lena; ++l) {
+      Lmax = max(Lmax, abs(a[l]));
     }
 
     // --------------------------------------------------------------
     // Find Umax and set w(j) = maximum element in j-th column of U.
     // --------------------------------------------------------------
-    for (k = nslack + 1; k <= nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
-      i = p[k - 1];
-      l1 = locr[i - 1];
-      l2 = l1 + lenr[i - 1] - 1;
+    for (k = nslack; k < nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
+      i = p[k];
+      l1 = locr[i];
+      l2 = l1 + lenr[i] - 1;
 
       for (l = l1; l <= l2; ++l) {
-        j = indr[l - 1];
-        aij = abs(a[l - 1]);
-        w[j - 1] = max(w[j - 1], aij);
+        j = indr[l];
+        aij = abs(a[l]);
+        w[j] = max(w[j], aij);
         Umax = max(Umax, aij);
       }
     }
@@ -453,11 +453,11 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
     // --------------------------------------------------------------
     // Find DUmax and DUmin, the extreme diagonals of U.
     // --------------------------------------------------------------
-    for (k = nslack + 1; k <= nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q[k - 1];
-      i = p[k - 1];
-      l1 = locr[i - 1];
-      diag = abs(a[l1 - 1]);
+    for (k = nslack; k < nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
+      j = q[k];
+      i = p[k];
+      l1 = locr[i];
+      diag = abs(a[l1]);
       DUmax = max(DUmax, diag);
       if (DUmin > diag) {
         DUmin = diag;
@@ -472,10 +472,10 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
     // --------------------------------------------------------------
     ldiagU = lena - n;
 
-    for (k = nslack + 1; k <= nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q[k - 1];
-      diag = abs(a[ldiagU + j - 1]);  // are in natural order
-      w[j - 1] = diag;
+    for (k = nslack; k < nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
+      j = q[k];
+      diag = abs(a[ldiagU + j]);  // are in natural order
+      w[j] = diag;
       DUmax = max(DUmax, diag);
       if (DUmin > diag) {
         DUmin = diag;
@@ -503,30 +503,30 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
   }
 
   if (keepLU) {
-    for (k = nslack + 1; k <= n; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q[k - 1];
-      if (k > nrank) {
+    for (k = nslack; k < n; ++k) {  // 12 Dec 2015: Allow for nslack.
+      j = q[k];
+      if (k >= nrank) {
         diag = kZero;
       } else {
-        i = p[k - 1];
-        l1 = locr[i - 1];
-        diag = abs(a[l1 - 1]);
+        i = p[k];
+        l1 = locr[i];
+        diag = abs(a[l1]);
       }
 
-      if (diag <= Utol1 || diag <= Utol2 * w[j - 1]) {
+      if (diag <= Utol1 || diag <= Utol2 * w[j]) {
         nsing = nsing + 1;
         jsing = j;
-        w[j - 1] = -w[j - 1];
+        w[j] = -w[j];
       }
     }
   } else {  // keepLU = 0
-    for (k = nslack + 1; k <= n; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q[k - 1];
-      diag = w[j - 1];
+    for (k = nslack; k < n; ++k) {  // 12 Dec 2015: Allow for nslack.
+      j = q[k];
+      diag = w[j];
       if (diag <= Utol1) {
         nsing = nsing + 1;
         jsing = j;
-        w[j - 1] = -w[j - 1];
+        w[j] = -w[j];
       }
     }
   }
@@ -534,7 +534,7 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
   // -----------------------------------------------------------------
   // Set output parameters.
   // -----------------------------------------------------------------
-  if (jumin == 0) DUmin = kZero;
+  if (jumin < 0) DUmin = kZero;
   luparm[10] = nsing;
   luparm[11] = jsing;
   luparm[18] = jumin;

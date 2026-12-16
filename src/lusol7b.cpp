@@ -220,7 +220,7 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     // lusol7b.f calls lu1rec with the old 9-argument list (no ilast);
     // the call is made here with the current lu1rec argument list and
     // ilast is discarded.
-    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     cmprss = true;
     nfree = lfree - lrow;
     if (nfree < minfre) goto L970;

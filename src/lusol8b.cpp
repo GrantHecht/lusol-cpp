@@ -115,7 +115,7 @@ void lu8adr_1b(Index m, Index n, double* __restrict w, Index lena, Index* __rest
   // lusol8b.f calls lu1rec with the old 9-argument list (no ilast);
   // the call is made here with the current lu1rec argument list and
   // ilast is discarded.
-  detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+  detail::lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   nfree = lena - lenl - lrow;
   if (nfree < minfre) goto L970;
 
@@ -546,7 +546,7 @@ L220:
   // lusol8b.f calls lu1rec with the old 9-argument list (no ilast);
   // the call is made here with the current lu1rec argument list and
   // ilast is discarded.
-  detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+  detail::lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   nfree = lfree - lrow;
   if (nfree < minfre) goto L970;
 
@@ -585,7 +585,7 @@ L310:
     nfree = lfree - lrow;
     if (nfree >= minfre) goto L420;
     // (Old 9-argument lu1rec call in lusol8b.f; see above.)
-    detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    detail::lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     nfree = lfree - lrow;
     if (nfree < minfre) goto L970;
 
@@ -606,7 +606,7 @@ L310:
     nfree = lfree - lrow;
     if (nfree >= minfre) goto L500;
     // (Old 9-argument lu1rec call in lusol8b.f; see above.)
-    detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
+    detail::lu1rec_1b(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     nfree = lfree - lrow;
     if (nfree < minfre) goto L970;
 

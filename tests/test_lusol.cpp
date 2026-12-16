@@ -789,7 +789,7 @@ void test_lu7asv_fill_at_end() {
   a[4] = 1.0;  // row 1 = (1, 0, 0, 0) at position 5; row 2 empty
   indr[4] = 1;
   Index lrow = 5, ilast = 0, lenU = 1;
-  lusol::detail::lu1rec(m, true, luparm.data(), lrow, ilast, lena, a.data(), indr.data(),
+  lusol::detail::lu1rec_1b(m, true, luparm.data(), lrow, ilast, lena, a.data(), indr.data(),
                         lenr.data(), locr.data());
   check(lrow == 2 && locr[0] == 1 && indr[1] == 0, "lu7asv: lu1rec leaves a free slot at lrow");
   // w = (0, 2, 3, 4) packed at 30..32, marked by locc.
