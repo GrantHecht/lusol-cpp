@@ -111,6 +111,12 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   the rank to `n + 1` (`m > n`), `klast = n + 1` and the cyclic permutation of
   `q` reads and writes `q(n+1)`. This also happens inside `lu8mod` (and so
   `lu8dlr`, `lu8rpr`). The port cycles `q` up to `min(klast, n)`.
+* **`lu7bak`: markers after a compression** (`lusol7b.f:247-250`). When
+  the row file is compressed in the middle of the backward sweep and the rows
+  `iv` and `iw` are then swapped, the markers on the old row `iw` are cancelled
+  through the bounds `lw1`, `lw2` computed before the compression. Markers
+  survive in `indc` and the next sweep treats unrelated entries as matches.
+  The port recomputes `lw1`, `lw2` from `locr` after a compression.
 
 ## Interface
 

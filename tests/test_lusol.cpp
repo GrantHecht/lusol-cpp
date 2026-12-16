@@ -665,6 +665,81 @@ void test_tight_storage_factor() {
     }
 }
 
+// Long update sequences with lena small enough that the row file is
+// compressed during the updates (lu1rec inside lu7bak, lu7for, lu8mod),
+// on matrices with dependent rows. Covers the stale markers lusol7b.f's
+// lu7bak cancelled after a compression followed by a row swap, and the
+// stale row-file entries left by lu1fac.
+void test_tight_storage_updates() {
+  for (Index piv = 0; piv <= 2; ++piv)
+    for (Index seq = 0; seq < 8; ++seq) {
+      const Index nn = irand(20, 90);
+      Dense A = random_sparse(nn, nn, 0.08, true);
+      for (Index i = 0; i < nn / 5; ++i)  // dependent rows
+        for (Index j = 0; j < nn; ++j) A(nn - 1 - i, j) = A(i, j) + A(i + 1, j);
+      LU big(nn, nn, 200000, nn, piv);
+      big.factor(A);
+      LU f(nn, nn, big.luparm[12] + 3 * nn, nn, piv);
+      f.exact();
+      Index inform = f.factor(A);
+      std::string base = "tight updates piv=" + std::to_string(piv) + " seq=" + std::to_string(seq);
+      if (inform == 7) continue;
+      check(inform == 0 || inform == 1, base + " factor");
+      Index compressions = f.luparm[25];
+      for (Index step = 0; step < 200; ++step) {
+        std::vector<double> v(static_cast<size_t>(nn), 0.0), wv(static_cast<size_t>(nn), 0.0),
+            wn(static_cast<size_t>(nn), 0.0);
+        auto fill = [&](std::vector<double>& x) {
+          for (auto& t : x)
+            if (urand() < 0.15) t = nrand();
+          x[static_cast<size_t>(irand(0, nn - 1))] = nrand();
+        };
+        const int op = static_cast<int>(irand(0, 3));
+        if (op == 0) {
+          Index jrep = irand(1, nn);
+          fill(v);
+          for (Index i = 0; i < nn; ++i) A(i, jrep - 1) = v[static_cast<size_t>(i)];
+          inform = f.rpc(1, 1, jrep, v, wv);
+        } else if (op == 1) {
+          double beta = nrand();
+          fill(v);
+          fill(wv);
+          for (Index j = 0; j < nn; ++j)
+            for (Index i = 0; i < nn; ++i)
+              A(i, j) += beta * v[static_cast<size_t>(i)] * wv[static_cast<size_t>(j)];
+          inform = f.mod(1, beta, v, wv);
+        } else if (op == 2) {
+          Index irep = irand(1, nn);
+          fill(wn);
+          for (Index j = 0; j < nn; ++j) A(irep - 1, j) = wn[static_cast<size_t>(j)];
+          lusol::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
+                        f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+                        f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
+                        f.locc.data(), f.locr.data(), inform);
+        } else {
+          Index idel = irand(1, nn);
+          lusol::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
+                        f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                        f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
+                        inform);
+          Dense B(nn, nn);
+          for (Index j = 0; j < nn; ++j)
+            for (Index i = 0, ii = 0; i < nn; ++i)
+              if (i != idel - 1) B(ii++, j) = A(i, j);
+          A = B;
+        }
+        if (inform == 7) break;  // out of storage: the factors must be rebuilt
+        std::string tag = base + " step " + std::to_string(step) + " op " + std::to_string(op);
+        check(inform >= -1 && inform <= 2, tag + " inform " + std::to_string(inform));
+        check(f.storage_ok(), tag + " storage");
+        const double err = factor_error(f, A);
+        check(err < 1e-10, tag + " factor error " + std::to_string(err));
+        if (err >= 1e-10 || !f.storage_ok()) break;
+      }
+      check(f.luparm[25] > compressions || seq > 0, base + " compressions happened");
+    }
+}
+
 // Tall matrix at full column rank: replacing a column with one that has
 // entries below the triangle raises nrank to n+1 inside lu8rpc; the column
 // permutation must stop at position n (lusol.f90 cycled q through q(n+1)).
@@ -766,6 +841,7 @@ int main(int argc, char** argv) {
   run("test_lu8mod_rows_beyond_rank", test_lu8mod_rows_beyond_rank);
   run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
   run("test_tight_storage_factor", test_tight_storage_factor);
+  run("test_tight_storage_updates", test_tight_storage_updates);
   run("test_tall_full_rank_updates", test_tall_full_rank_updates);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

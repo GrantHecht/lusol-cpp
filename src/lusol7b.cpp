@@ -263,7 +263,12 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     ip(klast) = iw;
     if (first || lenw == 0) goto L250;
 
-    // Cancel the markers on the old row  iw.
+    // Cancel the markers on the old row  iw (now iv). A compression
+    // above has moved it: lusol7b.f uses the stale lw1..lw2 here.
+    if (cmprss) {
+      lw1 = locr(iv);
+      lw2 = lw1 + lenw - 1;
+    }
     for (l = lw1; l <= lw2; ++l) {
       jw = indr(l);
       locc(jw) = 0;
