@@ -39,7 +39,7 @@ using std::abs;
 //
 // -- Feb 1985: Last  F66 version.
 // 12 May 1988: First F77 version.  Now uses lu8rpc.
-void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w,
+void lu8adc_1b(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w,
             Index lena, Index* __restrict luparm, double* __restrict parmlu,
             double* __restrict a, Index* __restrict indc, Index* __restrict indr,
             Index* __restrict p, Index* __restrict q, Index* __restrict lenc,
@@ -60,7 +60,7 @@ void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restr
   q[n - 1] = n;
   luparm[1] = -1;
 
-  lu8rpc(0, mode, m, n, n, v_, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc,
+  lu8rpc_1b(0, mode, m, n, n, v_, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc,
          lenr, locc, locr, inform, diag, vnorm);
 
   // (The reference prints a warning if the rank did not increase, or an
@@ -87,7 +87,7 @@ void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restr
 //
 // -- Feb 1985: Last  F66 version.
 // 17 May 1988: First F77 version.
-void lu8adr(Index m, Index n, double* __restrict w, Index lena, Index* __restrict luparm,
+void lu8adr_1b(Index m, Index n, double* __restrict w, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
             Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
@@ -209,7 +209,7 @@ L990:
 //
 // -- Feb 1985: Last  F66 version.
 // 17 May 1988: First F77 version.
-void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
+void lu8dlc_1b(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
             Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
@@ -332,7 +332,7 @@ L990:
 //
 // -- Feb 1985: Last  F66 version.
 // 18 May 1988: First F77 version.
-void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
+void lu8dlr_1b(Index mode, Index m, Index n, Index idel, double* __restrict v,
             double* __restrict w_, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict ip, Index* __restrict q,
@@ -357,7 +357,7 @@ void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
       v[i - 1] = kZero;
     }
     v[idel - 1] = kOne;
-    lu6mul(6, m, n, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
+    lu6mul_1b(6, m, n, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
            locc, locr);
   }
 
@@ -371,7 +371,7 @@ void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
   beta = -kOne;
   luparm[1] = -1;
 
-  lu8mod(1, m, n, beta, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
+  lu8mod_1b(1, m, n, beta, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
          locc, locr, inform);
   if (inform == 7) goto L970;
 
@@ -448,7 +448,7 @@ L990:
 //
 // -- Mar 1985: Last  F66 version.
 // 18 May 1988: First F77 version.
-void lu8mod(Index mode, Index m, Index n, double beta, double* __restrict v,
+void lu8mod_1b(Index mode, Index m, Index n, double beta, double* __restrict v,
             double* __restrict w, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
@@ -752,7 +752,7 @@ L990:
 //
 // -- Mar 1985: Last  F66 version.
 // 18 May 1988: First F77 version.
-void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __restrict v,
+void lu8rpr_1b(Index mode1, Index mode2, Index m, Index n, Index irep, double* __restrict v,
             double* __restrict w, double* __restrict wnew, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
             Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
@@ -784,7 +784,7 @@ void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __re
       v[i - 1] = kZero;
     }
     v[irep - 1] = kOne;
-    lu6mul(6, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
+    lu6mul_1b(6, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
            locc, locr);
   }
 
@@ -810,7 +810,7 @@ void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __re
   if (mode1 == 4) beta = kOne;
   luparm[1] = -1;
 
-  lu8mod(1, m, n, beta, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
+  lu8mod_1b(1, m, n, beta, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
          locc, locr, inform);
   if (inform == 7) goto L970;
   goto L990;

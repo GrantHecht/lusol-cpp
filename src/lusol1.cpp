@@ -21,7 +21,7 @@ using std::max;
 using std::min;
 
 // Port of lusol.f90: lu1fac.
-void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
+void lu1fac_1b(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict p, Index* __restrict q,
             Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,

@@ -38,7 +38,7 @@ using std::min;
 //
 // inform = 0 if the solve was performed, = 1 if the system was found to
 // be incompatible (resid > 0 in lu6U or lu6Ut).
-void lu6sol(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
+void lu6sol_1b(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
             Index lena, Index* __restrict luparm, double* __restrict parmlu,
             const double* __restrict a, const Index* __restrict indc,
             const Index* __restrict indr, const Index* __restrict p,

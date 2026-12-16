@@ -35,7 +35,7 @@ using std::min;
 // 30 Jan 1996: Converted to lower case (finally!).
 // 03 Mar 2004: Time to abolish the computed go to!!
 // 14 Jul 2011: v = L'*v fixed.
-void lu6mul(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
+void lu6mul_1b(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
             Index lena, Index* __restrict luparm, double* __restrict parmlu,
             const double* __restrict a, const Index* __restrict indc,
             const Index* __restrict indr, const Index* __restrict ip,

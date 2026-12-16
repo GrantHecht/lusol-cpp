@@ -45,7 +45,7 @@ using std::abs;
 //              (diag much bigger than vnorm).
 //        =  7  if the update was not completed (lack of storage).
 //        =  8  if jrep is not between 1 and n.
-void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
+void lu8rpc_1b(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
             double* __restrict w, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict p, Index* __restrict q,

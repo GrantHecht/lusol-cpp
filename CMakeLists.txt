@@ -27,7 +27,8 @@ add_library(lusol
   src/lusol7b.cpp
   src/lusol8a.cpp
   src/lusol8b.cpp
-  src/lusol_check.cpp)
+  src/lusol_check.cpp
+  src/lusol_shift.cpp)
 add_library(lusol::lusol ALIAS lusol)
 
 target_compile_features(lusol PUBLIC cxx_std_20)
