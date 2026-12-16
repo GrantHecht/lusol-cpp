@@ -851,6 +851,20 @@ void test_tsp_no_diagonal_pivot() {
   check(f.factor(A) == 9, "TSP without a diagonal pivot gives inform 9");
 }
 
+// TSP on a rectangular matrix is rejected at the boundary (lusol.f90 can
+// return inform 0 with factors that do not reproduce A, or that hold an
+// out-of-range row index).
+void test_tsp_rectangular() {
+  bool threw = false;
+  try {
+    LU g(3, 2, 200, 3, 3);
+    g.factor(Dense(3, 2));
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  check(threw, "TSP on a rectangular matrix is rejected");
+}
+
 // nwh/lusol#7: rows added to a rank-deficient factorization, then one
 // deleted: lu8dlr lost the rank through the lu8mod defect nwh/lusol#9
 // (see test_lu8mod_below_rank).
@@ -921,6 +935,7 @@ int main(int argc, char** argv) {
   run("test_tall_full_rank_updates", test_tall_full_rank_updates);
   run("test_lu8dlc_rank_zero", test_lu8dlc_rank_zero);
   run("test_tsp_no_diagonal_pivot", test_tsp_no_diagonal_pivot);
+  run("test_tsp_rectangular", test_tsp_rectangular);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

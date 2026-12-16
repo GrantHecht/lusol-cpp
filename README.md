@@ -60,6 +60,11 @@ one, and has a regression test in `tests/test_lusol.cpp`.
 * On the internal "fatal error" path of `lu7rnk`, the reference's f90 version
   stops the program; the port returns `inform = 1`, as the reference's f77
   version of the same routine does.
+* `lu1fac` with TSP (`luparm(6) = 3`) and `m != n` throws
+  `std::invalid_argument`. TSP is defined for symmetric matrices; on
+  rectangular input `lusol.f90` can return `inform = 0` with factors that do
+  not reproduce `A` or that hold an out-of-range row index. (Symmetry of a
+  square matrix is the caller's responsibility, as in LUSOL.)
 
 ### Corrections
 
