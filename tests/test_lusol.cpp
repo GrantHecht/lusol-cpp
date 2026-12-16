@@ -1,0 +1,450 @@
+// SPDX-License-Identifier: MIT OR BSD-3-Clause
+// Copyright (c) 2026 Grant Hecht (C++ port)
+//
+// Self-contained tests of the C++ port: factorization of random, singular,
+// rank-deficient, rectangular, badly scaled and nearly dense matrices with
+// every pivoting option; solve residuals; reported rank on matrices of
+// known rank; long random sequences of every update routine with the
+// factors checked against a dense copy of A after each update; error
+// returns (bad index, duplicate entry, insufficient storage) and argument
+// validation at the boundary.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "lusol/lusol.hpp"
+
+using lusol::Index;
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    if (g_failures <= 40) std::printf("FAIL: %s\n", what.c_str());
+  }
+}
+
+std::mt19937_64 rng(12345);
+double urand() { return std::uniform_real_distribution<double>(0, 1)(rng); }
+double nrand() { return std::normal_distribution<double>(0, 1)(rng); }
+Index irand(Index lo, Index hi) { return std::uniform_int_distribution<Index>(lo, hi)(rng); }
+
+struct Dense {
+  Index m, n;
+  std::vector<double> x;
+  Dense(Index m_, Index n_) : m(m_), n(n_), x(static_cast<size_t>(m_ * n_), 0.0) {}
+  double& operator()(Index i, Index j) { return x[static_cast<size_t>(i + j * m)]; }
+  double operator()(Index i, Index j) const { return x[static_cast<size_t>(i + j * m)]; }
+  double maxabs() const {
+    double r = 0;
+    for (double v : x) r = std::max(r, std::abs(v));
+    return r;
+  }
+};
+
+// All LUSOL arrays for one factorization (capacity cap for m and n).
+struct LU {
+  Index m = 0, n = 0, lena = 0, cap = 0;
+  std::vector<Index> luparm = std::vector<Index>(30, 0);
+  std::vector<double> parmlu = std::vector<double>(30, 0.0);
+  std::vector<double> a, w;
+  std::vector<Index> indc, indr, p, q, lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv;
+
+  LU(Index m_, Index n_, Index lena_, Index cap_, Index pivot)
+      : m(m_), n(n_), lena(lena_), cap(cap_) {
+    a.assign(static_cast<size_t>(lena), 0.0);
+    indc.assign(static_cast<size_t>(lena), 0);
+    indr.assign(static_cast<size_t>(lena), 0);
+    for (auto* v : {&p, &q, &lenc, &lenr, &locc, &locr, &iploc, &iqloc, &ipinv, &iqinv})
+      v->assign(static_cast<size_t>(cap), 0);
+    w.assign(static_cast<size_t>(cap), 0.0);
+    const double eps = std::numeric_limits<double>::epsilon();
+    luparm[2] = 5;       // maxcol
+    luparm[5] = pivot;   // TPP, TRP, TCP, TSP
+    luparm[7] = 1;       // keepLU
+    parmlu[0] = pivot == 0 ? 10.0 : 4.0;  // Ltol1
+    parmlu[1] = 10.0;                     // Ltol2
+    parmlu[2] = std::pow(eps, 0.8);       // small
+    parmlu[3] = std::pow(eps, 0.67);      // Utol1
+    parmlu[4] = std::pow(eps, 0.67);      // Utol2
+    parmlu[5] = 3.0;                      // Uspace
+    parmlu[6] = 0.3;                      // dens1
+    parmlu[7] = 0.5;                      // dens2
+  }
+
+  Index factor(const Dense& A) {
+    Index nelem = 0;
+    for (Index j = 0; j < A.n; ++j)
+      for (Index i = 0; i < A.m; ++i)
+        if (A(i, j) != 0.0) {
+          a[static_cast<size_t>(nelem)] = A(i, j);
+          indc[static_cast<size_t>(nelem)] = i + 1;
+          indr[static_cast<size_t>(nelem)] = j + 1;
+          ++nelem;
+        }
+    Index inform = -99;
+    lusol::lu1fac(m, n, nelem, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
+                  indr.data(), p.data(), q.data(), lenc.data(), lenr.data(), locc.data(),
+                  locr.data(), iploc.data(), iqloc.data(), ipinv.data(), iqinv.data(), w.data(),
+                  inform);
+    return inform;
+  }
+  Index solve(Index mode, std::vector<double>& v, std::vector<double>& wv) {
+    Index inform = -99;
+    lusol::lu6sol(mode, m, n, v.data(), wv.data(), lena, luparm.data(), parmlu.data(), a.data(),
+                  indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
+                  locc.data(), locr.data(), inform);
+    return inform;
+  }
+  void mul(Index mode, std::vector<double>& v, std::vector<double>& wv) {
+    lusol::lu6mul(mode, m, n, v.data(), wv.data(), lena, luparm.data(), parmlu.data(), a.data(),
+                  indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
+                  locc.data(), locr.data());
+  }
+  Index nrank() const { return luparm[15]; }
+};
+
+// Relative error of the factors as a representation of A:
+// max|LU x - A x| / (max|A| max|x| max(m,n)) for a random x.
+double factor_error(LU& f, const Dense& A) {
+  std::vector<double> x(static_cast<size_t>(f.cap)), y(static_cast<size_t>(f.cap), 0.0);
+  for (Index j = 0; j < f.n; ++j) x[static_cast<size_t>(j)] = nrand();
+  std::vector<double> xx = x;
+  f.mul(5, y, xx);
+  double err = 0, nx = 0;
+  for (Index j = 0; j < f.n; ++j) nx = std::max(nx, std::abs(x[static_cast<size_t>(j)]));
+  for (Index i = 0; i < f.m; ++i) {
+    double yi = 0;
+    for (Index j = 0; j < f.n; ++j) yi += A(i, j) * x[static_cast<size_t>(j)];
+    err = std::max(err, std::abs(yi - y[static_cast<size_t>(i)]));
+  }
+  double scale = A.maxabs() * nx * static_cast<double>(std::max(f.m, f.n));
+  return scale > 0 ? err / scale : err;
+}
+
+Dense random_sparse(Index m, Index n, double dens, bool diag) {
+  Dense A(m, n);
+  for (Index j = 0; j < n; ++j)
+    for (Index i = 0; i < m; ++i)
+      if (urand() < dens) A(i, j) = nrand();
+  if (diag)
+    for (Index k = 0; k < std::min(m, n); ++k) A(k, k) = 2.0 + urand();
+  return A;
+}
+
+// ---------------------------------------------------------------------
+void test_factor_and_solve() {
+  for (Index piv = 0; piv <= 3; ++piv)
+    for (Index nn : {1, 2, 7, 30, 120, 400}) {
+      // Diagonally dominant symmetric (valid for TSP too).
+      Dense A(nn, nn);
+      for (Index j = 0; j < nn; ++j)
+        for (Index i = j + 1; i < nn; ++i)
+          if (urand() < 4.0 / static_cast<double>(nn)) A(i, j) = A(j, i) = nrand();
+      for (Index k = 0; k < nn; ++k) {
+        double s = 0;
+        for (Index i = 0; i < nn; ++i) s += std::abs(A(i, k));
+        A(k, k) = s + 1.0;
+      }
+      LU f(nn, nn, std::max<Index>(10000, 10 * nn * nn / 4), nn, piv);
+      std::string tag = "piv=" + std::to_string(piv) + " n=" + std::to_string(nn);
+      check(f.factor(A) == 0, "factor nonsingular " + tag);
+      check(f.nrank() == nn, "full rank " + tag);
+      check(factor_error(f, A) < 1e-13, "factor error " + tag);
+      // A x = b and A'y = c residuals.
+      for (Index mode : {5, 6}) {
+        std::vector<double> b(static_cast<size_t>(nn)), v(static_cast<size_t>(nn)),
+            wv(static_cast<size_t>(nn));
+        for (auto& x : b) x = nrand();
+        if (mode == 5) v = b; else wv = b;
+        check(f.solve(mode, v, wv) == 0, "solve inform " + tag);
+        const std::vector<double>& x = mode == 5 ? wv : v;
+        double res = 0, bn = 0;
+        for (Index i = 0; i < nn; ++i) {
+          double s = 0;
+          for (Index j = 0; j < nn; ++j)
+            s += (mode == 5 ? A(i, j) : A(j, i)) * x[static_cast<size_t>(j)];
+          res = std::max(res, std::abs(s - b[static_cast<size_t>(i)]));
+          bn = std::max(bn, std::abs(b[static_cast<size_t>(i)]));
+        }
+        check(res <= 1e-12 * (bn + 1.0), "solve residual mode " + std::to_string(mode) + " " + tag);
+      }
+    }
+}
+
+void test_shapes_and_scaling() {
+  for (Index piv = 0; piv <= 2; ++piv)
+    for (auto [m, n] : std::vector<std::pair<Index, Index>>{
+             {1, 5}, {5, 1}, {40, 25}, {25, 40}, {200, 150}, {150, 200}, {60, 60}}) {
+      for (int kind = 0; kind < 4; ++kind) {
+        Dense A = random_sparse(m, n, kind == 2 ? 0.8 : 0.08, kind != 3);
+        if (kind == 1) {  // badly scaled rows and columns
+          for (Index j = 0; j < n; ++j)
+            for (Index i = 0; i < m; ++i)
+              A(i, j) *= std::pow(10.0, static_cast<double>((i * 7 + j * 3) % 13) - 6.0);
+        }
+        if (kind == 3) {  // empty rows and columns
+          for (Index j = 0; j < n; ++j) A(m / 2, j) = 0.0;
+          for (Index i = 0; i < m; ++i) A(i, n / 3) = 0.0;
+        }
+        LU f(m, n, std::max<Index>(10000, 6 * m * n), std::max(m, n), piv);
+        std::string tag = "piv=" + std::to_string(piv) + " " + std::to_string(m) + "x" +
+                          std::to_string(n) + " kind=" + std::to_string(kind);
+        Index inform = f.factor(A);
+        check(inform == 0 || inform == 1, "factor inform " + tag);
+        check(f.nrank() <= std::min(m, n), "rank bound " + tag);
+        if (kind == 3) check(f.nrank() < std::min(m, n), "empty row/col lowers rank " + tag);
+        check(factor_error(f, A) < 1e-12, "factor error " + tag);
+      }
+    }
+}
+
+void test_known_rank() {
+  // A = B*C with exact small-integer data: rank r exactly.
+  for (Index piv : {1, 2})
+    for (auto [m, n, r] : std::vector<std::tuple<Index, Index, Index>>{
+             {10, 10, 3}, {30, 20, 7}, {20, 30, 7}, {50, 50, 25}, {80, 80, 79}}) {
+      Dense B(m, r), C(r, n), A(m, n);
+      for (auto& x : B.x) x = static_cast<double>(irand(-3, 3));
+      for (auto& x : C.x) x = static_cast<double>(irand(-3, 3));
+      for (Index k = 0; k < r; ++k) B(k, k) = 7.0, C(k, k) = 7.0;  // B, C full rank
+      for (Index j = 0; j < n; ++j)
+        for (Index i = 0; i < m; ++i)
+          for (Index k = 0; k < r; ++k) A(i, j) += B(i, k) * C(k, j);
+      LU f(m, n, std::max<Index>(10000, 6 * m * n), std::max(m, n), piv);
+      std::string tag = "piv=" + std::to_string(piv) + " " + std::to_string(m) + "x" +
+                        std::to_string(n) + " r=" + std::to_string(r);
+      Index inform = f.factor(A);
+      check(inform == (r < n ? 1 : 0), "singular inform " + tag);
+      // LUSOL's numerical rank is n - nsing (nrank counts nonempty rows of U).
+      check(n - f.luparm[10] == r, "rank " + tag + " got " + std::to_string(n - f.luparm[10]));
+      Index nneg = 0;
+      for (Index j = 0; j < n; ++j) nneg += f.w[static_cast<size_t>(j)] <= 0.0;
+      check(nneg == n - r, "w marks dependent columns " + tag);
+      check(factor_error(f, A) < 1e-12, "factor error " + tag);
+    }
+}
+
+void test_errors() {
+  Dense A = random_sparse(6, 6, 0.4, true);
+  {  // bad index -> inform 3
+    LU f(6, 6, 1000, 6, 0);
+    Index nelem = 0;
+    for (Index j = 0; j < 6; ++j)
+      for (Index i = 0; i < 6; ++i)
+        if (A(i, j) != 0) {
+          f.a[static_cast<size_t>(nelem)] = A(i, j);
+          f.indc[static_cast<size_t>(nelem)] = i + 1;
+          f.indr[static_cast<size_t>(nelem)] = j + 1;
+          ++nelem;
+        }
+    f.indc[0] = 7;
+    Index inform = 0;
+    lusol::lu1fac(6, 6, nelem, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                  f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                  f.lenr.data(), f.locc.data(), f.locr.data(), f.iploc.data(), f.iqloc.data(),
+                  f.ipinv.data(), f.iqinv.data(), f.w.data(), inform);
+    check(inform == 3, "bad index gives inform 3");
+  }
+  {  // duplicate -> inform 4
+    LU f(2, 2, 100, 2, 0);
+    f.a[0] = 1;
+    f.indc[0] = 1;
+    f.indr[0] = 1;
+    f.a[1] = 2;
+    f.indc[1] = 1;
+    f.indr[1] = 1;
+    Index inform = 0;
+    lusol::lu1fac(2, 2, 2, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+                  f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
+                  f.locc.data(), f.locr.data(), f.iploc.data(), f.iqloc.data(), f.ipinv.data(),
+                  f.iqinv.data(), f.w.data(), inform);
+    check(inform == 4, "duplicate gives inform 4");
+  }
+  {  // insufficient storage -> inform 7 and minlen reported
+    Dense D = random_sparse(80, 80, 0.3, true);
+    Index nelem = 0;
+    for (double x : D.x) nelem += x != 0;
+    LU f(80, 80, nelem + 2 * 160 + 5, 80, 0);
+    check(f.factor(D) == 7, "insufficient storage gives inform 7");
+    check(f.luparm[12] > f.lena, "minlen exceeds lena");
+  }
+  {  // all-zero matrix
+    LU f(4, 3, 1000, 4, 0);
+    Dense Z(4, 3);
+    check(f.factor(Z) == 1, "zero matrix is singular");
+    check(f.nrank() == 0, "zero matrix rank 0");
+  }
+  // Boundary validation.
+  auto throws = [](auto&& fn) {
+    try {
+      fn();
+    } catch (const std::invalid_argument&) {
+      return true;
+    }
+    return false;
+  };
+  LU f(3, 3, 100, 3, 0);
+  Index inform = 0;
+  check(throws([&] {
+          lusol::lu1fac(0, 3, 0, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                        f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                        f.lenr.data(), f.locc.data(), f.locr.data(), f.iploc.data(),
+                        f.iqloc.data(), f.ipinv.data(), f.iqinv.data(), f.w.data(), inform);
+        }),
+        "m = 0 rejected");
+  check(throws([&] {
+          lusol::lu1fac(3, 3, 200, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                        f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                        f.lenr.data(), f.locc.data(), f.locr.data(), f.iploc.data(),
+                        f.iqloc.data(), f.ipinv.data(), f.iqinv.data(), f.w.data(), inform);
+        }),
+        "nelem > lena rejected");
+  f.luparm[5] = 4;
+  check(throws([&] { f.factor(Dense(3, 3)); }), "luparm(6) = 4 (TDP, not implemented) rejected");
+  f.luparm[5] = 0;
+  f.factor(random_sparse(3, 3, 0.5, true));
+  std::vector<double> v(3), wv(3);
+  check(throws([&] { f.solve(9, v, wv); }), "lu6sol mode 9 rejected");
+  check(!throws([&] { f.solve(5, v, wv); }), "lu6sol mode 5 accepted");
+}
+
+// Long random update sequences with a dense copy of A kept in step.
+void test_updates() {
+  for (Index piv = 0; piv <= 2; ++piv)
+    for (Index seq = 0; seq < 6; ++seq) {
+      Index m = irand(5, 60), n = irand(5, 60), nupd = 150;
+      Dense A = random_sparse(m, n, 0.1, true);
+      Index cap = std::max(m, n) + nupd + 1;
+      LU f(m, n, 20 * (cap + 50) * 10, cap, piv);
+      Index inform = f.factor(A);
+      std::string base = "updates piv=" + std::to_string(piv) + " seq=" + std::to_string(seq);
+      check(inform == 0 || inform == 1, base + " initial factor");
+      for (Index step = 0; step < nupd; ++step) {
+        int op = static_cast<int>(irand(0, 7));
+        std::vector<double> v(static_cast<size_t>(cap), 0.0), wv(static_cast<size_t>(cap), 0.0),
+            wn(static_cast<size_t>(cap), 0.0);
+        auto fill = [&](std::vector<double>& x, Index len) {
+          for (Index k = 0; k < len; ++k)
+            if (urand() < 0.3) x[static_cast<size_t>(k)] = nrand();
+          x[static_cast<size_t>(irand(0, len - 1))] = nrand();
+        };
+        double diag = 0, vnorm = 0;
+        std::string name;
+        if (op <= 2) {
+          name = "lu8rpc";
+          Index jrep = irand(1, n);
+          fill(v, m);
+          for (Index i = 0; i < m; ++i) A(i, jrep - 1) = v[static_cast<size_t>(i)];
+          lusol::lu8rpc(1, 1, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
+                        f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                        f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
+                        inform, diag, vnorm);
+        } else if (op == 3) {
+          name = "lu8adc";
+          fill(v, m);
+          Dense B(m, n + 1);
+          for (Index j = 0; j < n; ++j)
+            for (Index i = 0; i < m; ++i) B(i, j) = A(i, j);
+          for (Index i = 0; i < m; ++i) B(i, n) = v[static_cast<size_t>(i)];
+          A = B;
+          f.n = ++n;
+          lusol::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(),
+                        f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                        f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
+                        inform, diag, vnorm);
+        } else if (op == 4) {
+          name = "lu8adr";
+          fill(wv, n);
+          Dense B(m + 1, n);
+          for (Index j = 0; j < n; ++j) {
+            for (Index i = 0; i < m; ++i) B(i, j) = A(i, j);
+            B(m, j) = wv[static_cast<size_t>(j)];
+          }
+          A = B;
+          f.m = ++m;
+          lusol::lu8adr(f.m, f.n, wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+                        f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
+                        f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
+        } else if (op == 5) {
+          if (n <= 2) continue;
+          name = "lu8dlc";
+          Index jdel = irand(1, n);
+          lusol::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                        f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                        f.lenr.data(), f.locc.data(), f.locr.data(), inform);
+          Dense B(m, n - 1);
+          for (Index j = 0, jj = 0; j < n; ++j) {
+            if (j == jdel - 1) continue;
+            for (Index i = 0; i < m; ++i) B(i, jj) = A(i, j);
+            ++jj;
+          }
+          A = B;
+          f.n = --n;
+        } else if (op == 6) {
+          name = "lu8mod";
+          double beta = nrand();
+          fill(v, m);
+          fill(wv, n);
+          for (Index j = 0; j < n; ++j)
+            for (Index i = 0; i < m; ++i)
+              A(i, j) += beta * v[static_cast<size_t>(i)] * wv[static_cast<size_t>(j)];
+          lusol::lu8mod(1, f.m, f.n, beta, v.data(), wv.data(), f.lena, f.luparm.data(),
+                        f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                        f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
+                        inform);
+        } else {
+          if (urand() < 0.5) {
+            name = "lu8rpr";
+            Index irep = irand(1, m);
+            fill(wn, n);
+            for (Index j = 0; j < n; ++j) A(irep - 1, j) = wn[static_cast<size_t>(j)];
+            lusol::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
+                          f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+                          f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
+                          f.locc.data(), f.locr.data(), inform);
+          } else {
+            name = "lu8dlr";
+            Index idel = irand(1, m);
+            lusol::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
+                          f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                          f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(),
+                          f.locr.data(), inform);
+            Dense B(m, n);  // row idel zeroed and moved to the bottom
+            for (Index j = 0; j < n; ++j)
+              for (Index i = 0, ii = 0; i < m; ++i)
+                if (i != idel - 1) B(ii++, j) = A(i, j);
+            A = B;
+          }
+        }
+        std::string tag = base + " step " + std::to_string(step) + " " + name;
+        check(inform != 7 && inform != 8, tag + " inform " + std::to_string(inform));
+        if (inform == 7 || inform == 8) break;
+        double err = factor_error(f, A);
+        check(err < 1e-10, tag + " factor error " + std::to_string(err));
+        if (err >= 1e-10) break;
+      }
+    }
+}
+
+}  // namespace
+
+int main() {
+  test_factor_and_solve();
+  test_shapes_and_scaling();
+  test_known_rank();
+  test_errors();
+  test_updates();
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}
