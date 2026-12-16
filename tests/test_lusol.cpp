@@ -91,8 +91,8 @@ struct LU {
       for (Index i = 0; i < A.m; ++i)
         if (A(i, j) != 0.0) {
           a[static_cast<size_t>(nelem)] = A(i, j);
-          indc[static_cast<size_t>(nelem)] = i + 1;
-          indr[static_cast<size_t>(nelem)] = j + 1;
+          indc[static_cast<size_t>(nelem)] = i;
+          indr[static_cast<size_t>(nelem)] = j;
           ++nelem;
         }
     Index inform = -99;
@@ -139,21 +139,21 @@ struct LU {
                   lenc.data(), lenr.data(), locc.data(), locr.data(), inform, diag, vnorm);
     return inform;
   }
-  // stored_U: the entries stored in rows p(1..nrank). storage_ok: rows in
-  // pivotal positions nrank+1..m are empty and every row of U lies in
-  // 1..lrow. (lenU = stored_U() after lu1fac. After updates lenU can fall
+  // stored_U: the entries stored in rows p[0..nrank). storage_ok: rows in
+  // pivotal positions nrank..m-1 are empty and every row of U lies in
+  // 0..lrow. (lenU = stored_U() after lu1fac. After updates lenU can fall
   // short, as in LUSOL: lu7elm stores a new entry without counting it.)
   Index stored_U() const {
     Index sum = 0;
-    for (Index k = 1; k <= luparm[15]; ++k) sum += lenr[static_cast<size_t>(p[static_cast<size_t>(k - 1)] - 1)];
+    for (Index k = 0; k < luparm[15]; ++k) sum += lenr[static_cast<size_t>(p[static_cast<size_t>(k)])];
     return sum;
   }
   bool storage_ok() const {
     const Index nr = luparm[15], lrow = luparm[24];
-    for (Index k = 1; k <= m; ++k) {
-      const Index i = p[static_cast<size_t>(k - 1)], len = lenr[static_cast<size_t>(i - 1)];
-      if (k > nr && len != 0) return false;
-      if (k <= nr && len > 0 && locr[static_cast<size_t>(i - 1)] + len - 1 > lrow) return false;
+    for (Index k = 0; k < m; ++k) {
+      const Index i = p[static_cast<size_t>(k)], len = lenr[static_cast<size_t>(i)];
+      if (k >= nr && len != 0) return false;
+      if (k < nr && len > 0 && locr[static_cast<size_t>(i)] + len - 1 > lrow) return false;
     }
     return true;
   }
@@ -304,11 +304,11 @@ void test_errors() {
       for (Index i = 0; i < 6; ++i)
         if (A(i, j) != 0) {
           f.a[static_cast<size_t>(nelem)] = A(i, j);
-          f.indc[static_cast<size_t>(nelem)] = i + 1;
-          f.indr[static_cast<size_t>(nelem)] = j + 1;
+          f.indc[static_cast<size_t>(nelem)] = i;
+          f.indr[static_cast<size_t>(nelem)] = j;
           ++nelem;
         }
-    f.indc[0] = 7;
+    f.indc[0] = 6;  // rows are 0..5
     Index inform = 0;
     lusol::lu1fac(6, 6, nelem, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                   f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
@@ -319,11 +319,11 @@ void test_errors() {
   {  // duplicate -> inform 4
     LU f(2, 2, 100, 2, 0);
     f.a[0] = 1;
-    f.indc[0] = 1;
-    f.indr[0] = 1;
+    f.indc[0] = 0;
+    f.indr[0] = 0;
     f.a[1] = 2;
-    f.indc[1] = 1;
-    f.indr[1] = 1;
+    f.indc[1] = 0;
+    f.indr[1] = 0;
     Index inform = 0;
     lusol::lu1fac(2, 2, 2, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                   f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
@@ -371,7 +371,7 @@ void test_errors() {
         }),
         "nelem > lena rejected");
   f.luparm[5] = 4;
-  check(throws([&] { f.factor(Dense(3, 3)); }), "luparm(6) = 4 (TDP, not implemented) rejected");
+  check(throws([&] { f.factor(Dense(3, 3)); }), "luparm[5] = 4 (TDP, not implemented) rejected");
   f.luparm[5] = 0;
   f.factor(random_sparse(3, 3, 0.5, true));
   std::vector<double> v(3), wv(3);
@@ -404,9 +404,9 @@ void test_updates() {
         std::string name;
         if (op <= 2) {
           name = "lu8rpc";
-          Index jrep = irand(1, n);
+          Index jrep = irand(0, n - 1);
           fill(v, m);
-          for (Index i = 0; i < m; ++i) A(i, jrep - 1) = v[static_cast<size_t>(i)];
+          for (Index i = 0; i < m; ++i) A(i, jrep) = v[static_cast<size_t>(i)];
           lusol::lu8rpc(1, 1, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
                         f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                         f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
@@ -440,13 +440,13 @@ void test_updates() {
         } else if (op == 5) {
           if (n <= 2) continue;
           name = "lu8dlc";
-          Index jdel = irand(1, n);
+          Index jdel = irand(0, n - 1);
           lusol::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                         f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                         f.lenr.data(), f.locc.data(), f.locr.data(), inform);
           Dense B(m, n - 1);
           for (Index j = 0, jj = 0; j < n; ++j) {
-            if (j == jdel - 1) continue;
+            if (j == jdel) continue;
             for (Index i = 0; i < m; ++i) B(i, jj) = A(i, j);
             ++jj;
           }
@@ -467,16 +467,16 @@ void test_updates() {
         } else {
           if (urand() < 0.5) {
             name = "lu8rpr";
-            Index irep = irand(1, m);
+            Index irep = irand(0, m - 1);
             fill(wn, n);
-            for (Index j = 0; j < n; ++j) A(irep - 1, j) = wn[static_cast<size_t>(j)];
+            for (Index j = 0; j < n; ++j) A(irep, j) = wn[static_cast<size_t>(j)];
             lusol::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
                           f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                           f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                           f.locc.data(), f.locr.data(), inform);
           } else {
             name = "lu8dlr";
-            Index idel = irand(1, m);
+            Index idel = irand(0, m - 1);
             lusol::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
                           f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                           f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(),
@@ -484,7 +484,7 @@ void test_updates() {
             Dense B(m, n);  // row idel zeroed and moved to the bottom
             for (Index j = 0; j < n; ++j)
               for (Index i = 0, ii = 0; i < m; ++i)
-                if (i != idel - 1) B(ii++, j) = A(i, j);
+                if (i != idel) B(ii++, j) = A(i, j);
             A = B;
           }
         }
@@ -521,17 +521,17 @@ void test_updates() {
 // Fortran reference (README, "Differences from LUSOL"). Each fails on the
 // reference behaviour and passes on the port's.
 
-// P*U*Q is upper trapezoidal: row p(k) starts with its diagonal in column
-// q(k) and has no entry in an earlier column position.
+// P*U*Q is upper trapezoidal: row p[k] starts with its diagonal in column
+// q[k] and has no entry in an earlier column position.
 bool trapezoid_ok(const LU& f) {
-  std::vector<Index> pos(static_cast<size_t>(f.n) + 1, 0);
-  for (Index k = 1; k <= f.n; ++k) pos[static_cast<size_t>(f.q[static_cast<size_t>(k - 1)])] = k;
-  for (Index k = 1; k <= f.nrank(); ++k) {
-    const Index i = f.p[static_cast<size_t>(k - 1)];
-    const Index l1 = f.locr[static_cast<size_t>(i - 1)], len = f.lenr[static_cast<size_t>(i - 1)];
+  std::vector<Index> pos(static_cast<size_t>(f.n), 0);
+  for (Index k = 0; k < f.n; ++k) pos[static_cast<size_t>(f.q[static_cast<size_t>(k)])] = k;
+  for (Index k = 0; k < f.nrank(); ++k) {
+    const Index i = f.p[static_cast<size_t>(k)];
+    const Index l1 = f.locr[static_cast<size_t>(i)], len = f.lenr[static_cast<size_t>(i)];
     for (Index l = l1; l < l1 + len; ++l) {
-      const Index j = f.indr[static_cast<size_t>(l - 1)];
-      if (j < 1 || j > f.n) return false;
+      const Index j = f.indr[static_cast<size_t>(l)];
+      if (j < 0 || j >= f.n) return false;
       if (pos[static_cast<size_t>(j)] < k) return false;
       if (l == l1 && pos[static_cast<size_t>(j)] != k) return false;
     }
@@ -547,7 +547,7 @@ Dense diag_matrix(std::initializer_list<double> d) {
 }
 
 // lu8mod on a rank-deficient U (nrank < m) must examine v at position
-// nrank+1. lusol8b.f raised nrank before calling lu7elm, which skipped it.
+// nrank (0-based). lusol8b.f raised nrank before calling lu7elm, which skipped it.
 void test_lu8mod_below_rank() {
   for (Index piv = 0; piv <= 2; ++piv) {
     Dense A = diag_matrix({1.0, 2.0, 0.0});
@@ -563,7 +563,7 @@ void test_lu8mod_below_rank() {
   }
 }
 
-// After lu7elm, lu8mod must add w only to rows in positions 1..nrank: v
+// After lu7elm, lu8mod must add w only to rows in positions 0..nrank-1: v
 // still holds the eliminated entries below, and on wide matrices the first
 // nonzero of w can lie past position m (lusol8b.f read ip(k) for k > m).
 void test_lu8mod_rows_beyond_rank() {
@@ -572,10 +572,10 @@ void test_lu8mod_rows_beyond_rank() {
     LU f(3, 3, 200, 3, 0);
     f.exact();
     check(f.factor(A) == 1 && f.nrank() == 1, "w beyond rank: factor");
-    const Index jlast = f.q[2];  // the column in position 3
+    const Index jlast = f.q[2];  // the column in the last position
     std::vector<double> v{0, 1, 1}, wv(3, 0.0);
-    wv[static_cast<size_t>(jlast - 1)] = 1.0;
-    for (Index i = 1; i < 3; ++i) A(i, jlast - 1) += 1.0;
+    wv[static_cast<size_t>(jlast)] = 1.0;
+    for (Index i = 1; i < 3; ++i) A(i, jlast) += 1.0;
     Index inform = f.mod(1, 1.0, v, wv);
     check(inform == 1 && f.nrank() == 2, "w beyond rank: inform 1, nrank 2");
     check(f.storage_ok(), "w beyond rank: rows beyond nrank empty");
@@ -583,7 +583,7 @@ void test_lu8mod_rows_beyond_rank() {
     // A further update must see consistent storage.
     std::vector<double> c{3, 0, 0}, dw(3, 0.0);
     for (Index i = 0; i < 3; ++i) A(i, 0) = c[static_cast<size_t>(i)];
-    inform = f.rpc(1, 1, 1, c, dw);
+    inform = f.rpc(1, 1, 0, c, dw);
     check(inform >= -1 && inform <= 1 && f.storage_ok(), "w beyond rank: later lu8rpc");
     check(factor_error(f, A) < 1e-14, "w beyond rank: later LU = A");
   }
@@ -595,8 +595,8 @@ void test_lu8mod_rows_beyond_rank() {
     f.exact();
     check(f.factor(A) == 1 && f.nrank() == 2, "wide lu8mod: factor (rank 2 < n: inform 1)");
     std::vector<double> v{1, 1}, wv{0, 0, 0, 0};
-    wv[static_cast<size_t>(f.q[3] - 1)] = 2.0;  // only the last column position
-    for (Index i = 0; i < 2; ++i) A(i, f.q[3] - 1) += 2.0;
+    wv[static_cast<size_t>(f.q[3])] = 2.0;  // only the last column position
+    for (Index i = 0; i < 2; ++i) A(i, f.q[3]) += 2.0;
     Index inform = f.mod(1, 1.0, v, wv);
     check(inform == 0 && f.storage_ok(), "wide lu8mod: inform 0, storage");
     check(factor_error(f, A) < 1e-14, "wide lu8mod: LU = A");
@@ -615,7 +615,7 @@ void test_lu1fac_rows_beyond_rank() {
     check(inform == 0 || inform == 1, tag + " inform");
     check(f.storage_ok(), tag + " storage (lenr beyond nrank, lrow)");
     check(f.luparm[23] == f.stored_U(), tag + " lenU = stored entries of U");
-    check(f.luparm[24] == f.luparm[23], tag + " row file is compact (lrow = lenU)");
+    check(f.luparm[24] == f.luparm[23] - 1, tag + " row file is compact (lrow = lenU - 1)");
     check(factor_error(f, A) < 1e-12, tag + " LU = A");
   };
   for (Index piv = 0; piv <= 2; ++piv) {
@@ -652,10 +652,10 @@ void test_tight_storage_factor() {
   {  // nwh/lusol#8: 800 x 900 banded, rank deficient, TRP, lena 10000
     const Index m = 800, n = 900;
     Dense A(m, n);
-    for (Index i = 1; i <= m; ++i)
+    for (Index i = 0; i < m; ++i)
       for (Index j = 1; j <= 10; ++j) {
         const Index c = i + j - 5;
-        if (c >= 1 && c < n) A(i - 1, c - 1) = static_cast<double>(i);
+        if (c >= 0 && c < n - 1) A(i, c) = static_cast<double>(i + 1);
       }
     for (Index lena : {10000, 11390, 12000, 100000}) {
       LU f(m, n, lena, n, 1);
@@ -732,9 +732,9 @@ void test_tight_storage_updates() {
         };
         const int op = static_cast<int>(irand(0, 3));
         if (op == 0) {
-          Index jrep = irand(1, nn);
+          Index jrep = irand(0, nn - 1);
           fill(v);
-          for (Index i = 0; i < nn; ++i) A(i, jrep - 1) = v[static_cast<size_t>(i)];
+          for (Index i = 0; i < nn; ++i) A(i, jrep) = v[static_cast<size_t>(i)];
           inform = f.rpc(1, 1, jrep, v, wv);
         } else if (op == 1) {
           double beta = nrand();
@@ -745,15 +745,15 @@ void test_tight_storage_updates() {
               A(i, j) += beta * v[static_cast<size_t>(i)] * wv[static_cast<size_t>(j)];
           inform = f.mod(1, beta, v, wv);
         } else if (op == 2) {
-          Index irep = irand(1, nn);
+          Index irep = irand(0, nn - 1);
           fill(wn);
-          for (Index j = 0; j < nn; ++j) A(irep - 1, j) = wn[static_cast<size_t>(j)];
+          for (Index j = 0; j < nn; ++j) A(irep, j) = wn[static_cast<size_t>(j)];
           lusol::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
                         f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                         f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                         f.locc.data(), f.locr.data(), inform);
         } else {
-          Index idel = irand(1, nn);
+          Index idel = irand(0, nn - 1);
           lusol::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
                         f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                         f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
@@ -761,7 +761,7 @@ void test_tight_storage_updates() {
           Dense B(nn, nn);
           for (Index j = 0; j < nn; ++j)
             for (Index i = 0, ii = 0; i < nn; ++i)
-              if (i != idel - 1) B(ii++, j) = A(i, j);
+              if (i != idel) B(ii++, j) = A(i, j);
           A = B;
         }
         if (inform == 7) break;  // out of storage: the factors must be rebuilt
@@ -782,44 +782,46 @@ void test_tight_storage_updates() {
 // moved to the end overwrote it.
 void test_lu7asv_fill_at_end() {
   const Index m = 2, n = 4, lena = 40;
-  std::vector<Index> luparm(30, 0), indc(lena, 0), indr(lena, 0), lenr{1, 0}, locr{5, 0},
-      locc(n, 0);
+  // indr = -1: free slots; indc = -1: not a marker; locc = -1: unmarked.
+  std::vector<Index> luparm(30, 0), indc(lena, -1), indr(lena, -1), lenr{1, 0}, locr{4, -1},
+      locc(n, -1);
   std::vector<double> parmlu(30, 0.0), a(lena, 0.0);
   parmlu[2] = 1e-13;
-  a[4] = 1.0;  // row 1 = (1, 0, 0, 0) at position 5; row 2 empty
-  indr[4] = 1;
-  Index lrow = 5, ilast = 0, lenU = 1;
+  a[4] = 1.0;  // row 0 = (1, 0, 0, 0) at position 4; row 1 empty
+  indr[4] = 0;
+  Index lrow = 4, ilast = -1, lenU = 1;  // lrow = last used position
   lusol::detail::lu1rec(m, true, luparm.data(), lrow, ilast, lena, a.data(), indr.data(),
                         lenr.data(), locr.data());
-  check(lrow == 2 && locr[0] == 1 && indr[1] == 0, "lu7asv: lu1rec leaves a free slot at lrow");
-  // w = (0, 2, 3, 4) packed at 30..32, marked by locc.
+  check(lrow == 1 && locr[0] == 0 && indr[1] == -1, "lu7asv: lu1rec leaves a free slot at lrow");
+  // w = (0, 2, 3, 4) packed at positions 29..31, marked by locc.
   for (Index k = 0; k < 3; ++k) {
     a[static_cast<size_t>(29 + k)] = 2.0 + static_cast<double>(k);
-    indr[static_cast<size_t>(29 + k)] = 2 + k;
-    indc[static_cast<size_t>(29 + k)] = 0;
-    locc[static_cast<size_t>(1 + k)] = 30 + k;
+    indr[static_cast<size_t>(29 + k)] = 1 + k;
+    indc[static_cast<size_t>(29 + k)] = -1;
+    locc[static_cast<size_t>(1 + k)] = 29 + k;
   }
-  lusol::detail::lu7asv(m, n, 1, 3, 30, 32, 1, 1.0, lena, luparm.data(), parmlu.data(), lenU,
+  lusol::detail::lu7asv(m, n, 0, 3, 29, 31, 0, 1.0, lena, luparm.data(), parmlu.data(), lenU,
                         lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
                         locr.data());
-  check(lenr[0] == 4 && locr[0] + lenr[0] - 1 <= lrow, "lu7asv: row 1 ends within lrow");
-  for (auto& x : indc) x = 0;
-  lusol::detail::lu7asv(m, n, 2, 3, 30, 32, 2, -1.0, lena, luparm.data(), parmlu.data(), lenU,
+  check(lenr[0] == 4 && locr[0] + lenr[0] - 1 <= lrow, "lu7asv: row 0 ends within lrow");
+  for (auto& x : indc) x = -1;
+  lusol::detail::lu7asv(m, n, 1, 3, 29, 31, 1, -1.0, lena, luparm.data(), parmlu.data(), lenU,
                         lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
                         locr.data());
-  double row1[5] = {0, 0, 0, 0, 0};
+  double row0[4] = {0, 0, 0, 0};
   for (Index l = locr[0]; l < locr[0] + lenr[0]; ++l)
-    row1[indr[static_cast<size_t>(l - 1)]] += a[static_cast<size_t>(l - 1)];
-  check(row1[1] == 1 && row1[2] == 2 && row1[3] == 3 && row1[4] == 4,
-        "lu7asv: row 1 intact after row 2 is moved to the end");
+    row0[indr[static_cast<size_t>(l)]] += a[static_cast<size_t>(l)];
+  check(row0[0] == 1 && row0[1] == 2 && row0[2] == 3 && row0[3] == 4,
+        "lu7asv: row 0 intact after row 1 is moved to the end");
   check(lenU == 7, "lu7asv: lenU");
 }
 
 // Tall matrix at full column rank: replacing a column with one that has
 // entries below the triangle raises nrank to n+1 inside lu8rpc; the column
-// permutation must stop at position n (lusol.f90 cycled q through q(n+1)).
-// lu8mod on a tall matrix at nrank = n is checked as well; its accesses to
-// q stay within 1..n in the reference too.
+// permutation must stop at the last position n-1 (lusol.f90 cycled q
+// through q(n+1), one past its end). lu8mod on a tall matrix at nrank = n
+// is checked as well; its accesses to q stay within q[0..n) in the
+// reference too.
 void test_tall_full_rank_updates() {
   for (Index piv = 0; piv <= 2; ++piv) {
     Dense A(4, 1);
@@ -831,7 +833,7 @@ void test_tall_full_rank_updates() {
     A(0, 0) = 0.0;
     A(1, 0) = 2.0;
     A(3, 0) = 3.0;
-    Index inform = f.rpc(1, 1, 1, v, wv);
+    Index inform = f.rpc(1, 1, 0, v, wv);
     check(inform == 0 && f.nrank() == 1, "tall lu8rpc: inform 0, nrank 1, got " +
                                              std::to_string(inform) + " " +
                                              std::to_string(f.nrank()));
@@ -859,18 +861,18 @@ void test_lu8dlc_rank_zero() {
   LU f(3, 3, 200, 3, 0);
   check(f.factor(A) == 1 && f.nrank() == 0, "lu8dlc rank 0: factor");
   Index inform = -99;
-  lusol::lu8dlc(f.m, f.n, 2, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+  lusol::lu8dlc(f.m, f.n, 1, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                 f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                 f.locc.data(), f.locr.data(), inform);
   f.n = 2;
   check(inform == 0 && f.nrank() == 0, "lu8dlc rank 0: inform 0, nrank 0");
   std::vector<Index> qs(f.q.begin(), f.q.begin() + 2);
   std::sort(qs.begin(), qs.end());
-  check(qs[0] == 1 && qs[1] == 2, "lu8dlc rank 0: q is a permutation of 1..n-1");
+  check(qs[0] == 0 && qs[1] == 1, "lu8dlc rank 0: q is a permutation of 0..n-2");
   Dense B(3, 2);
   B(1, 1) = 5.0;
   std::vector<double> v{0, 5, 0}, wv(3, 0.0);
-  inform = f.rpc(1, 1, 2, v, wv);
+  inform = f.rpc(1, 1, 1, v, wv);
   // inform 2 ("unstable"), as in LUSOL: lu8rpc compares the new diagonal
   // with vnorm, the norm of the part of the column above row nrank, which
   // is 0 here. The factors are exact.
@@ -895,7 +897,7 @@ void test_lu8rpc_rank_zero() {
     std::vector<Index> qs(f.q.begin(), f.q.begin() + f.n);
     std::sort(qs.begin(), qs.end());
     for (Index k = 0; k < f.n; ++k)
-      if (qs[static_cast<size_t>(k)] != k + 1) return false;
+      if (qs[static_cast<size_t>(k)] != k) return false;
     return true;
   };
   struct Case {
@@ -904,11 +906,11 @@ void test_lu8rpc_rank_zero() {
     double v1;    // v = (0, v1, 0)
     bool tiny;    // A has one entry <= small (dropped by lu1fac)
   };
-  const Case cases[] = {{"zero A, mode1 1, mode2 1", 1, 1, 2, 0.0, false},
-                        {"zero A, mode1 1, mode2 2", 1, 2, 2, 0.0, false},
-                        {"zero A, mode1 0, mode2 1", 0, 1, 3, 0.0, false},
-                        {"zero A, v <= small", 1, 1, 1, 1e-14, false},
-                        {"A = 1e-300 e1 e1', mode2 2", 1, 2, 3, 0.0, true}};
+  const Case cases[] = {{"zero A, mode1 1, mode2 1", 1, 1, 1, 0.0, false},
+                        {"zero A, mode1 1, mode2 2", 1, 2, 1, 0.0, false},
+                        {"zero A, mode1 0, mode2 1", 0, 1, 2, 0.0, false},
+                        {"zero A, v <= small", 1, 1, 0, 1e-14, false},
+                        {"A = 1e-300 e0 e0', mode2 2", 1, 2, 2, 0.0, true}};
   for (const Case& c : cases) {
     const std::string tag = std::string("lu8rpc rank 0 (") + c.name + "): ";
     Dense A(3, 3);
@@ -926,7 +928,7 @@ void test_lu8rpc_rank_zero() {
     Dense B(3, 3);
     B(1, 1) = 5.0;
     std::vector<double> v2{0.0, 5.0, 0.0};
-    check(rpc(f, 1, 1, 2, v2, diag, vnorm) == 2 && f.nrank() == 1 &&
+    check(rpc(f, 1, 1, 1, v2, diag, vnorm) == 2 && f.nrank() == 1 &&
               factor_error(f, B) < 1e-14,
           tag + "later lu8rpc");
   }
@@ -946,6 +948,304 @@ void test_lu8rpc_rank_zero() {
     check(inform == 0 && f.nrank() == 0 && diag == 0.0 && vnorm == 0.0,
           "lu8adc rank 0: inform 0, nrank 0");
     check(q_is_perm(f) && f.storage_ok() && f.stored_U() == 0, "lu8adc rank 0: q, storage");
+  }
+}
+
+// Index 0 wherever LUSOL used 0 as "none": row 0 and column 0 replaced,
+// added, deleted, judged singular, in the last pivot position or empty,
+// in every update routine and in lu1fac's outputs (jsing, jumin, lrow).
+bool is_perm(const std::vector<Index>& x, Index len) {
+  std::vector<Index> s(x.begin(), x.begin() + len);
+  std::sort(s.begin(), s.end());
+  for (Index k = 0; k < len; ++k)
+    if (s[static_cast<size_t>(k)] != k) return false;
+  return true;
+}
+// Rows p[k] that hold an entry in column j, k < nrank.
+Index rows_with_column(const LU& f, Index j) {
+  Index cnt = 0;
+  for (Index k = 0; k < f.nrank(); ++k) {
+    const Index i = f.p[static_cast<size_t>(k)];
+    for (Index l = f.locr[static_cast<size_t>(i)];
+         l < f.locr[static_cast<size_t>(i)] + f.lenr[static_cast<size_t>(i)]; ++l)
+      if (f.indr[static_cast<size_t>(l)] == j) ++cnt;
+  }
+  return cnt;
+}
+bool locc_unmarked(const LU& f) {
+  for (Index j = 0; j < f.n; ++j)
+    if (f.locc[static_cast<size_t>(j)] != -1) return false;
+  return true;
+}
+Index call_adc(LU& f, std::vector<double>& v) {
+  std::vector<double> wv(static_cast<size_t>(f.cap), 0.0);
+  Index inform = -99;
+  double diag = 0, vnorm = 0;
+  lusol::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+                f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag, vnorm);
+  return inform;
+}
+Index call_adr(LU& f, std::vector<double>& w) {
+  Index inform = -99;
+  double diag = 0;
+  lusol::lu8adr(f.m, f.n, w.data(), f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
+  return inform;
+}
+Index call_dlc(LU& f, Index jdel) {
+  Index inform = -99;
+  lusol::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                f.lenr.data(), f.locc.data(), f.locr.data(), inform);
+  return inform;
+}
+Index call_dlr(LU& f, Index idel) {
+  std::vector<double> v(static_cast<size_t>(f.cap)), w(static_cast<size_t>(f.cap));
+  Index inform = -99;
+  lusol::lu8dlr(1, f.m, f.n, idel, v.data(), w.data(), f.lena, f.luparm.data(),
+                f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
+                f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform);
+  return inform;
+}
+Index call_rpr(LU& f, Index mode1, Index mode2, Index irep, std::vector<double>& wnew) {
+  std::vector<double> v(static_cast<size_t>(f.cap)), w(static_cast<size_t>(f.cap), 0.0);
+  Index inform = -99;
+  lusol::lu8rpr(mode1, mode2, f.m, f.n, irep, v.data(), w.data(), wnew.data(), f.lena,
+                f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(),
+                f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(),
+                f.locr.data(), inform);
+  return inform;
+}
+Dense random_nonsingular(Index n) {
+  Dense A = random_sparse(n, n, 0.5, true);
+  for (Index k = 0; k < n; ++k) A(k, k) += 4.0;
+  return A;
+}
+
+void test_index_zero() {
+  const double tol = 1e-12;
+  for (Index piv = 0; piv <= 2; ++piv) {
+    const std::string P = " piv=" + std::to_string(piv);
+    // lu1fac: jsing and jumin are -1 when there is no such column, 0 when
+    // the column is column 0; an empty row file has lrow = -1.
+    {
+      LU f(3, 3, 200, 3, piv);
+      f.exact();
+      Dense A = random_nonsingular(3);
+      check(f.factor(A) == 0 && f.luparm[11] == -1 && f.luparm[18] >= 0 &&
+                f.luparm[18] < 3 && locc_unmarked(f),
+            "index 0: lu1fac nonsingular: jsing = -1" + P);
+      Dense S(3, 3);  // column 0 and row 0 zero, rank 2
+      S(1, 1) = 2.0;
+      S(2, 2) = 3.0;
+      S(1, 2) = 1.0;
+      LU g(3, 3, 200, 3, piv);
+      g.exact();
+      check(g.factor(S) == 1 && g.nrank() == 2 && g.luparm[10] == 1 && g.luparm[11] == 0 &&
+                g.w[0] <= 0.0 && g.q[2] == 0 && g.p[2] == 0 && g.lenr[0] == 0,
+            "index 0: lu1fac column 0 singular: jsing = 0, q[2] = 0, row 0 last and empty" + P);
+      check(factor_error(g, S) < tol && g.storage_ok(), "index 0: lu1fac S factors" + P);
+      LU z(3, 3, 200, 3, piv);
+      z.exact();
+      check(z.factor(Dense(3, 3)) == 1 && z.nrank() == 0 && z.luparm[24] == -1 &&
+                z.luparm[18] == -1 && z.luparm[22] == 0 && z.luparm[23] == 0,
+            "index 0: lu1fac zero matrix: lrow = -1, jumin = -1" + P);
+    }
+    // lu8rpc: column 0 replaced by a new column, by zero, then (mode1 = 0)
+    // restored into the last pivot position; out-of-range jrep.
+    {
+      LU f(4, 4, 400, 4, piv);
+      f.exact();
+      Dense A = random_nonsingular(4);
+      check(f.factor(A) == 0, "index 0: lu8rpc factor" + P);
+      std::vector<double> v(4), wv(4, 0.0);
+      for (Index i = 0; i < 4; ++i) A(i, 0) = v[static_cast<size_t>(i)] = nrand();
+      A(0, 0) += 5.0;
+      v[0] += 5.0;
+      Index inform = f.rpc(1, 1, 0, v, wv);
+      check(inform == 0 && f.nrank() == 4 && factor_error(f, A) < tol && f.storage_ok() &&
+                is_perm(f.q, 4) && locc_unmarked(f),
+            "index 0: lu8rpc replaces column 0" + P);
+      for (Index i = 0; i < 4; ++i) A(i, 0) = 0.0;
+      inform = f.rpc(1, 0, 0, v, wv);
+      check(inform == -1 && f.nrank() == 3 && f.q[3] == 0 && rows_with_column(f, 0) == 0 &&
+                factor_error(f, A) < tol && f.storage_ok(),
+            "index 0: lu8rpc column 0 replaced by zero goes beyond the rank" + P);
+      for (Index i = 0; i < 4; ++i) A(i, 0) = v[static_cast<size_t>(i)] = nrand();
+      A(0, 0) += 5.0;
+      v[0] += 5.0;
+      inform = f.rpc(0, 1, 0, v, wv);
+      check(inform == 1 && f.nrank() == 4 && f.q[3] == 0 && factor_error(f, A) < tol &&
+                f.storage_ok() && locc_unmarked(f),
+            "index 0: lu8rpc mode1 = 0 puts column 0 in the last pivot position" + P);
+      check(f.rpc(1, 1, -1, v, wv) == 8 && f.rpc(1, 1, 4, v, wv) == 8,
+            "index 0: lu8rpc jrep = -1 and jrep = n give inform 8" + P);
+    }
+    // lu8rpc: the new column 0 is judged singular (its diagonal is small
+    // relative to vnorm), so lu7rnk is called with jsing = 0 and must not
+    // keep column 0 even though it holds the largest entry of the row.
+    {
+      LU f(2, 2, 100, 2, piv);
+      f.exact();
+      Dense A(2, 2);
+      A(0, 0) = A(1, 1) = 1.0;
+      check(f.factor(A) == 0, "index 0: jsing = 0 factor" + P);
+      std::vector<double> v{1.0, 1e12}, wv(2, 0.0);
+      const Index inform = f.rpc(1, 1, 0, v, wv);
+      A(1, 0) = 1e12;
+      check(inform == -1 && f.nrank() == 1 && f.q[1] == 0 && factor_error(f, A) < tol,
+            "index 0: lu8rpc with jsing = 0 lowers the rank and leaves column 0 last" + P);
+    }
+    // lu8rpc on a wide matrix (nrank < n, so lu7rnk is called although the
+    // new column is not singular, with jsing = -1): column 0 becomes the
+    // pivot of row 0 and holds its largest entry; the rank must stay 1.
+    {
+      LU f(1, 2, 100, 2, piv);
+      f.exact();
+      Dense A(1, 2);
+      A(0, 1) = 1.0;
+      // inform 1: lu6chk counts the column beyond the rank (column 0) as
+      // singular, so jsing = 0.
+      check(f.factor(A) == 1 && f.nrank() == 1 && f.q[0] == 1 && f.luparm[11] == 0,
+            "index 0: wide factor" + P);
+      std::vector<double> v{5.0}, wv(2, 0.0);
+      const Index inform = f.rpc(1, 1, 0, v, wv);
+      A(0, 0) = 5.0;
+      check(inform == 0 && f.nrank() == 1 && f.q[0] == 0 && factor_error(f, A) < tol &&
+                f.storage_ok(),
+            "index 0: lu8rpc wide: column 0 becomes the pivot (lu7rnk, jsing = -1)" + P);
+    }
+    // lu8adc adds column 0 (n grows from 0 to 1, after lu8dlc deleted the
+    // only column 0 of a 2 x 1 matrix).
+    {
+      LU f(2, 1, 100, 2, piv);
+      Dense A(2, 1);
+      A(0, 0) = 2.0;
+      A(1, 0) = 1.0;
+      check(f.factor(A) == 0 && f.nrank() == 1, "index 0: lu8adc factor" + P);
+      check(call_dlc(f, 0) == -1 && f.nrank() == 0 && f.stored_U() == 0,
+            "index 0: lu8dlc deletes the only column 0" + P);
+      std::vector<double> v{0.0, 3.0};
+      const Index inform = call_adc(f, v);
+      Dense B(2, 1);
+      B(1, 0) = 3.0;
+      // inform 2 as in LUSOL (see test_lu8dlc_rank_zero): U had no rows, so
+      // vnorm = 0 and the new diagonal counts as unstable; the factors are
+      // exact.
+      check(inform == 2 && f.nrank() == 1 && f.q[0] == 0 && f.locc[0] == -1 &&
+                factor_error(f, B) < tol && f.storage_ok(),
+            "index 0: lu8adc adds column 0" + P);
+    }
+    // lu8adr adds row 0 (m grows from 0 to 1) to an empty factorization,
+    // then a row whose largest entry is in column 0 to a rank-deficient
+    // one (lu7rnk with jsing = -1 must keep column 0).
+    {
+      LU f(1, 2, 100, 2, piv);
+      check(f.factor(Dense(1, 2)) == 1 && f.nrank() == 0 && f.luparm[24] == -1,
+            "index 0: lu8adr empty factor" + P);
+      std::vector<double> w{0.0, 4.0};
+      Index inform = call_adr(f, w);
+      Dense B(1, 2);
+      B(0, 1) = 4.0;
+      check(inform == 1 && f.nrank() == 1 && f.p[0] == 0 && factor_error(f, B) < tol &&
+                f.storage_ok(),
+            "index 0: lu8adr adds row 0" + P);
+      f.m = 2;
+      std::vector<double> w2{5.0, 1.0};
+      inform = call_adr(f, w2);
+      Dense C(2, 2);
+      C(0, 1) = 4.0;
+      C(1, 0) = 5.0;
+      C(1, 1) = 1.0;
+      check(inform == 1 && f.nrank() == 2 && factor_error(f, C) < tol && f.storage_ok() &&
+                locc_unmarked(f),
+            "index 0: lu8adr row with its largest entry in column 0 raises the rank" + P);
+    }
+    // lu8dlc deletes column 0; out-of-range jdel.
+    {
+      LU f(4, 4, 400, 4, piv);
+      f.exact();
+      Dense A = random_nonsingular(4);
+      check(f.factor(A) == 0, "index 0: lu8dlc factor" + P);
+      check(call_dlc(f, -1) == 8 && call_dlc(f, 4) == 8,
+            "index 0: lu8dlc jdel = -1 and jdel = n give inform 8" + P);
+      const Index inform = call_dlc(f, 0);
+      f.n = 3;
+      Dense B(4, 3);
+      for (Index j = 0; j < 3; ++j)
+        for (Index i = 0; i < 4; ++i) B(i, j) = A(i, j + 1);
+      check(inform == -1 && f.nrank() == 3 && is_perm(f.q, 3) && factor_error(f, B) < tol &&
+                f.storage_ok() && locc_unmarked(f),
+            "index 0: lu8dlc deletes column 0" + P);
+    }
+    // lu8dlr deletes row 0 (it becomes the zero row m-1); out-of-range idel.
+    {
+      LU f(4, 4, 400, 4, piv);
+      f.exact();
+      Dense A = random_nonsingular(4);
+      check(f.factor(A) == 0, "index 0: lu8dlr factor" + P);
+      check(call_dlr(f, -1) == 8 && call_dlr(f, 4) == 8,
+            "index 0: lu8dlr idel = -1 and idel = m give inform 8" + P);
+      const Index inform = call_dlr(f, 0);
+      Dense B(4, 4);
+      for (Index j = 0; j < 4; ++j)
+        for (Index i = 0; i < 3; ++i) B(i, j) = A(i + 1, j);
+      check(inform == -1 && f.nrank() == 3 && is_perm(f.p, 4) && factor_error(f, B) < tol &&
+                f.storage_ok() && locc_unmarked(f),
+            "index 0: lu8dlr deletes row 0" + P);
+    }
+    // lu8rpr replaces row 0, by a new row, by zero, then (mode1 = 0) by a
+    // new row again; out-of-range irep.
+    {
+      LU f(4, 4, 400, 4, piv);
+      f.exact();
+      Dense A = random_nonsingular(4);
+      check(f.factor(A) == 0, "index 0: lu8rpr factor" + P);
+      std::vector<double> wnew(4);
+      for (Index j = 0; j < 4; ++j) A(0, j) = wnew[static_cast<size_t>(j)] = nrand();
+      A(0, 0) += 5.0;
+      wnew[0] += 5.0;
+      Index inform = call_rpr(f, 1, 1, 0, wnew);
+      check(inform == 0 && f.nrank() == 4 && factor_error(f, A) < tol && f.storage_ok(),
+            "index 0: lu8rpr replaces row 0" + P);
+      for (Index j = 0; j < 4; ++j) A(0, j) = 0.0;
+      inform = call_rpr(f, 1, 0, 0, wnew);
+      check(inform == -1 && f.nrank() == 3 && factor_error(f, A) < tol && f.storage_ok(),
+            "index 0: lu8rpr row 0 replaced by zero lowers the rank" + P);
+      for (Index j = 0; j < 4; ++j) A(0, j) = wnew[static_cast<size_t>(j)] = nrand();
+      A(0, 0) += 5.0;
+      wnew[0] += 5.0;
+      inform = call_rpr(f, 0, 1, 0, wnew);
+      check(inform == 1 && f.nrank() == 4 && factor_error(f, A) < tol && f.storage_ok() &&
+                locc_unmarked(f),
+            "index 0: lu8rpr mode1 = 0 restores row 0" + P);
+      check(call_rpr(f, 1, 1, -1, wnew) == 8 && call_rpr(f, 1, 1, 4, wnew) == 8,
+            "index 0: lu8rpr irep = -1 and irep = m give inform 8" + P);
+    }
+    // lu8mod with v = w = e0 on a matrix whose row 0 and column 0 are zero
+    // (rank 2 -> 3), and with v = e0, w = -e0 * A(0,0) back to rank 2.
+    {
+      LU f(3, 3, 200, 3, piv);
+      f.exact();
+      Dense S(3, 3);
+      S(1, 1) = 2.0;
+      S(2, 2) = 3.0;
+      S(1, 2) = 1.0;
+      check(f.factor(S) == 1 && f.nrank() == 2, "index 0: lu8mod factor" + P);
+      std::vector<double> v{1.0, 0.0, 0.0}, w{1.0, 0.0, 0.0};
+      Index inform = f.mod(1, 7.0, v, w);
+      S(0, 0) = 7.0;
+      check(inform == 1 && f.nrank() == 3 && factor_error(f, S) < tol && f.storage_ok() &&
+                locc_unmarked(f),
+            "index 0: lu8mod adds e0 e0' to the zero row and column 0" + P);
+      std::vector<double> v2{1.0, 0.0, 0.0}, w2{1.0, 0.0, 0.0};
+      inform = f.mod(1, -7.0, v2, w2);
+      S(0, 0) = 0.0;
+      check(inform == -1 && f.nrank() == 2 && factor_error(f, S) < tol && f.storage_ok(),
+            "index 0: lu8mod removes it again" + P);
+    }
   }
 }
 
@@ -1012,23 +1312,23 @@ void test_add_rows_then_delete() {
                   f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
     return inform;
   };
-  check(addrow(0, 5.0) == 1 && factor_error(f, A) < 1e-14, "issue 7: add row 4");
-  // Row 5 = row 2 - row 4: the rank stays 4.
-  check(addrow(1, 6.0) == 0 && factor_error(f, A) < 1e-14, "issue 7: add row 5 (dependent)");
+  check(addrow(0, 5.0) == 1 && factor_error(f, A) < 1e-14, "issue 7: add row 3");
+  // Row 4 = row 1 - row 3: the rank stays 4.
+  check(addrow(1, 6.0) == 0 && factor_error(f, A) < 1e-14, "issue 7: add row 4 (dependent)");
   std::vector<double> v(6, 0.0), wv(6, 0.0);
   Index inform = -99;
-  lusol::lu8dlr(1, f.m, f.n, 4, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+  lusol::lu8dlr(1, f.m, f.n, 3, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
                 f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
                 f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform);
   Dense B(5, 6);
   for (Index j = 0; j < 6; ++j)
     for (Index i = 0, ii = 0; i < 5; ++i)
       if (i != 3) B(ii++, j) = A(i, j);
-  // Rows 1, 2, 3, 5 of the 5 x 6 matrix have rank 4.
-  check(inform == 0 && f.nrank() == 4, "issue 7: delete row 4 keeps rank 4, got inform " +
+  // Rows 0, 1, 2, 4 of the 5 x 6 matrix have rank 4.
+  check(inform == 0 && f.nrank() == 4, "issue 7: delete row 3 keeps rank 4, got inform " +
                                            std::to_string(inform) + " nrank " +
                                            std::to_string(f.nrank()));
-  check(factor_error(f, B) < 1e-14, "issue 7: LU = A after deleting row 4");
+  check(factor_error(f, B) < 1e-14, "issue 7: LU = A after deleting row 3");
 }
 
 }  // namespace
@@ -1058,6 +1358,7 @@ int main(int argc, char** argv) {
   run("test_tsp_rectangular", test_tsp_rectangular);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   run("test_trp_zero_columns", test_trp_zero_columns);
+  run("test_index_zero", test_index_zero);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

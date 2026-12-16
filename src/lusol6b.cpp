@@ -12,7 +12,6 @@
 
 namespace lusol {
 
-using detail::F1;
 using detail::kZero;
 using std::min;
 
@@ -30,43 +29,33 @@ using std::min;
 //
 // If  mode .ge. 3,  v  and  w  must not be the same arrays.
 //
-// lenc(*)  and  locc(*)  are not used.
+// lenc  and  locc  are not used.
 //
 // 09 May 1988: First F77 version.
 // 30 Jan 1996: Converted to lower case (finally!).
 // 03 Mar 2004: Time to abolish the computed go to!!
 // 14 Jul 2011: v = L'*v fixed.
-void lu6mul(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w_,
-            Index lena, Index* __restrict luparm_, double* __restrict parmlu_,
-            const double* __restrict a_, const Index* __restrict indc_,
-            const Index* __restrict indr_, const Index* __restrict p_,
-            const Index* __restrict q_, const Index* __restrict lenc_,
-            const Index* __restrict lenr_, const Index* __restrict locc_,
-            const Index* __restrict locr_) {
-  detail::check_update_args("lu6mul", m, n, lena, luparm_, parmlu_, a_, indc_, indr_, p_, q_,
-                            lenc_, lenr_, locc_, locr_);
+void lu6mul(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
+            Index lena, Index* __restrict luparm, double* __restrict parmlu,
+            const double* __restrict a, const Index* __restrict indc,
+            const Index* __restrict indr, const Index* __restrict ip,
+            const Index* __restrict iq, const Index* __restrict lenc,
+            const Index* __restrict lenr, const Index* __restrict locc,
+            const Index* __restrict locr) {
+  detail::check_update_args("lu6mul", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
+                            lenc, lenr, locc, locr);
   detail::check_mode("lu6mul", "mode", mode, 1, 6);
-  detail::check_vector("lu6mul", "v", v_, true);
-  detail::check_vector("lu6mul", "w", w_, mode >= 3);
-  (void)parmlu_;
-  (void)lenc_;
-  (void)locc_;
-  F1 v{v_};
-  F1 w{w_};
-  F1 luparm{luparm_};
-  F1 a{a_};
-  F1 indc{indc_};
-  F1 indr{indr_};
-  F1 ip{p_};
-  F1 iq{q_};
-  F1 lenr{lenr_};
-  F1 locr{locr_};
+  detail::check_vector("lu6mul", "v", v, true);
+  detail::check_vector("lu6mul", "w", w, mode >= 3);
+  (void)parmlu;
+  (void)lenc;
+  (void)locc;
 
   Index i = 0, j = 0, k = 0, klast = 0, l = 0, l1 = 0, l2 = 0, lenl = 0, nrank = 0;
   double t = 0;
 
-  nrank = luparm(16);
-  lenl = luparm(23);
+  nrank = luparm[15];
+  lenl = luparm[22];
   if (mode == 1) goto L100;
   if (mode == 2) goto L200;
   if (mode == 3) goto L300;
@@ -78,12 +67,12 @@ void lu6mul(Index mode, Index m, Index n, double* __restrict v_, double* __restr
   // mode = 1 or 5.    Set  v = L*v.
   // ==================================================================
 L100:
-  l1 = lena + 1 - lenl;
-  for (l = l1; l <= lena; ++l) {
-    i = indr(l);
-    if (v(i) != kZero) {
-      j = indc(l);
-      v(j) = v(j) - a(l) * v(i);
+  l1 = lena - lenl;
+  for (l = l1; l < lena; ++l) {
+    i = indr[l];
+    if (v[i] != kZero) {
+      j = indc[l];
+      v[j] = v[j] - a[l] * v[i];
     }
   }
 
@@ -95,12 +84,12 @@ L100:
   //              The first column is at the end of memory.
   // ==================================================================
 L200:
-  l1 = lena + 1 - lenl;
-  for (l = lena; l >= l1; --l) {
-    j = indc(l);
-    if (v(j) != kZero) {
-      i = indr(l);
-      v(i) = v(i) - a(l) * v(j);
+  l1 = lena - lenl;
+  for (l = lena - 1; l >= l1; --l) {
+    j = indc[l];
+    if (v[j] != kZero) {
+      i = indr[l];
+      v[i] = v[i] - a[l] * v[j];
     }
   }
 
@@ -111,34 +100,34 @@ L200:
   // mode = 3 or 5.    set  v = U*w.
   // ==================================================================
 
-  // Find the last nonzero in  w(*).
-  // (If there is none, the loop leaves klast = 0, as the Fortran DO.)
+  // Find the last nonzero in  w[*].
+  // (If there is none, the loop leaves klast = -1.)
 L300:
-  for (klast = n; klast >= 1; --klast) {
-    j = iq(klast);
-    if (w(j) != kZero) goto L320;
+  for (klast = n - 1; klast >= 0; --klast) {
+    j = iq[klast];
+    if (w[j] != kZero) goto L320;
   }
 
 L320:
-  klast = min(klast, nrank);
-  for (k = klast + 1; k <= m; ++k) {
-    i = ip(k);
-    v(i) = kZero;
+  klast = min(klast, nrank - 1);
+  for (k = klast + 1; k < m; ++k) {
+    i = ip[k];
+    v[i] = kZero;
   }
 
-  // Form U*w, using rows 1 to klast of U.
-  for (k = 1; k <= klast; ++k) {
+  // Form U*w, using rows 0 to klast of U.
+  for (k = 0; k <= klast; ++k) {
     t = kZero;
-    i = ip(k);
-    l1 = locr(i);
-    l2 = l1 + lenr(i) - 1;
+    i = ip[k];
+    l1 = locr[i];
+    l2 = l1 + lenr[i] - 1;
 
     for (l = l1; l <= l2; ++l) {
-      j = indr(l);
-      t = t + a(l) * w(j);
+      j = indr[l];
+      t = t + a[l] * w[j];
     }
 
-    v(i) = t;
+    v[i] = t;
   }
 
   if (mode == 5) goto L100;
@@ -148,30 +137,30 @@ L320:
   // mode = 4.    set  w = U(transpose)*v.
   // ==================================================================
 
-  // Find the last nonzero in  v(*).
+  // Find the last nonzero in  v[*].
 L400:
-  for (klast = m; klast >= 1; --klast) {
-    i = ip(klast);
-    if (v(i) != kZero) goto L420;
+  for (klast = m - 1; klast >= 0; --klast) {
+    i = ip[klast];
+    if (v[i] != kZero) goto L420;
   }
 
 L420:
-  klast = min(klast, nrank);
+  klast = min(klast, nrank - 1);
 
-  for (j = 1; j <= n; ++j) {
-    w(j) = kZero;
+  for (j = 0; j < n; ++j) {
+    w[j] = kZero;
   }
 
-  for (k = 1; k <= klast; ++k) {
-    i = ip(k);
-    t = v(i);
+  for (k = 0; k <= klast; ++k) {
+    i = ip[k];
+    t = v[i];
     if (t == kZero) continue;  // go to 480
-    l1 = locr(i);
-    l2 = l1 + lenr(i) - 1;
+    l1 = locr[i];
+    l2 = l1 + lenr[i] - 1;
 
     for (l = l1; l <= l2; ++l) {
-      j = indr(l);
-      w(j) = w(j) + a(l) * t;
+      j = indr[l];
+      w[j] = w[j] + a[l] * t;
     }
   }
 }
