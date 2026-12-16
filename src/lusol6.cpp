@@ -38,7 +38,7 @@ using std::min;
 //
 // inform = 0 if the solve was performed, = 1 if the system was found to
 // be incompatible (resid > 0 in lu6U or lu6Ut).
-void lu6sol_1b(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
+void lu6sol(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
             Index lena, Index* __restrict luparm, double* __restrict parmlu,
             const double* __restrict a, const Index* __restrict indc,
             const Index* __restrict indr, const Index* __restrict p,
@@ -96,35 +96,35 @@ void lu6L(Index& inform, Index m, Index n, double* __restrict v, Index lena,
   lenL = luparm[22];
   small = parmlu[2];
   inform = 0;
-  l1 = lena + 1;
+  l1 = lena;
 
-  for (k = 1; k <= numL0; ++k) {
-    len = lenc[k - 1];
+  for (k = 0; k < numL0; ++k) {
+    len = lenc[k];
     l = l1;
     l1 = l1 - len;
-    ipiv = indr[l1 - 1];
-    vpiv = v[ipiv - 1];
+    ipiv = indr[l1];
+    vpiv = v[ipiv];
 
     if (abs(vpiv) > small) {
       // ***** This loop could be coded specially.
-      for (Index ldummy = 1; ldummy <= len; ++ldummy) {
+      for (Index ldummy = 0; ldummy < len; ++ldummy) {
         l = l - 1;
-        j = indc[l - 1];
-        v[j - 1] = v[j - 1] + a[l - 1] * vpiv;
+        j = indc[l];
+        v[j] = v[j] + a[l] * vpiv;
       }
     }
   }
 
-  l = lena - lenL0 + 1;
+  l = lena - lenL0;
   numL = lenL - lenL0;
 
   // ***** This loop could be coded specially.
-  for (Index ldummy = 1; ldummy <= numL; ++ldummy) {
+  for (Index ldummy = 0; ldummy < numL; ++ldummy) {
     l = l - 1;
-    i = indr[l - 1];
-    if (abs(v[i - 1]) > small) {
-      j = indc[l - 1];
-      v[j - 1] = v[j - 1] + a[l - 1] * v[i - 1];
+    i = indr[l];
+    if (abs(v[i]) > small) {
+      j = indc[l];
+      v[j] = v[j] + a[l] * v[i];
     }
   }
 
@@ -153,32 +153,32 @@ void lu6Lt(Index& inform, Index m, Index n, double* __restrict v, Index lena,
   lenL = luparm[22];
   small = parmlu[2];
   inform = 0;
-  l1 = lena - lenL + 1;
-  l2 = lena - lenL0;
+  l1 = lena - lenL;
+  l2 = lena - lenL0 - 1;
 
   // ***** This loop could be coded specially.
   for (l = l1; l <= l2; ++l) {
-    j = indc[l - 1];
-    if (abs(v[j - 1]) > small) {
-      i = indr[l - 1];
-      v[i - 1] = v[i - 1] + a[l - 1] * v[j - 1];
+    j = indc[l];
+    if (abs(v[j]) > small) {
+      i = indr[l];
+      v[i] = v[i] + a[l] * v[j];
     }
   }
 
-  for (k = numL0; k >= 1; --k) {
-    len = lenc[k - 1];
+  for (k = numL0 - 1; k >= 0; --k) {
+    len = lenc[k];
     sum = kZero;
     l1 = l2 + 1;
     l2 = l2 + len;
 
     // ***** This loop could be coded specially.
     for (l = l1; l <= l2; ++l) {
-      j = indc[l - 1];
-      sum = sum + a[l - 1] * v[j - 1];
+      j = indc[l];
+      sum = sum + a[l] * v[j];
     }
 
-    ipiv = indr[l1 - 1];
-    v[ipiv - 1] = v[ipiv - 1] + sum;
+    ipiv = indr[l1];
+    v[ipiv] = v[ipiv] + sum;
   }
 
   // Exit.
@@ -204,46 +204,46 @@ void lu6U(Index& inform, Index m, Index n, double* __restrict v, double* __restr
   nrank = luparm[15];
   small = parmlu[2];
   inform = 0;
-  nrank1 = nrank + 1;
+  nrank1 = nrank;  // first position beyond the rank
   resid = kZero;
 
   // Find the first nonzero in v(1:nrank), counting backwards.
-  for (klast = nrank; klast >= 1; --klast) {
-    i = p[klast - 1];
-    if (abs(v[i - 1]) > small) break;
+  for (klast = nrank - 1; klast >= 0; --klast) {
+    i = p[klast];
+    if (abs(v[i]) > small) break;
   }
 
-  for (k = klast + 1; k <= n; ++k) {
-    j = q[k - 1];
-    w[j - 1] = kZero;
+  for (k = klast + 1; k < n; ++k) {
+    j = q[k];
+    w[j] = kZero;
   }
 
   // Do the back-substitution, using rows 1:klast of U.
-  for (k = klast; k >= 1; --k) {
-    i = p[k - 1];
-    t = v[i - 1];
-    l1 = locr[i - 1];
+  for (k = klast; k >= 0; --k) {
+    i = p[k];
+    t = v[i];
+    l1 = locr[i];
     l2 = l1 + 1;
-    l3 = l1 + lenr[i - 1] - 1;
+    l3 = l1 + lenr[i] - 1;
 
     // ***** This loop could be coded specially.
     for (l = l2; l <= l3; ++l) {
-      j = indr[l - 1];
-      t = t - a[l - 1] * w[j - 1];
+      j = indr[l];
+      t = t - a[l] * w[j];
     }
 
-    j = q[k - 1];
+    j = q[k];
     if (abs(t) <= small) {
-      w[j - 1] = kZero;
+      w[j] = kZero;
     } else {
-      w[j - 1] = t / a[l1 - 1];
+      w[j] = t / a[l1];
     }
   }
 
   // Compute residual for overdetermined systems.
-  for (k = nrank1; k <= m; ++k) {
-    i = p[k - 1];
-    resid = resid + abs(v[i - 1]);
+  for (k = nrank1; k < m; ++k) {
+    i = p[k];
+    resid = resid + abs(v[i]);
   }
 
   // Exit.
@@ -270,42 +270,42 @@ void lu6Ut(Index& inform, Index m, Index n, double* __restrict v, double* __rest
   nrank = luparm[15];
   small = parmlu[2];
   inform = 0;
-  nrank1 = nrank + 1;
+  nrank1 = nrank;  // first position beyond the rank
   resid = kZero;
 
-  for (k = nrank1; k <= m; ++k) {
-    i = p[k - 1];
-    v[i - 1] = kZero;
+  for (k = nrank1; k < m; ++k) {
+    i = p[k];
+    v[i] = kZero;
   }
 
   // Do the forward-substitution, skipping columns of U(transpose)
   // when the associated element of w(*) is negligible.
-  for (k = 1; k <= nrank; ++k) {
-    i = p[k - 1];
-    j = q[k - 1];
-    t = w[j - 1];
+  for (k = 0; k < nrank; ++k) {
+    i = p[k];
+    j = q[k];
+    t = w[j];
     if (abs(t) <= small) {
-      v[i - 1] = kZero;
+      v[i] = kZero;
       continue;
     }
 
-    l1 = locr[i - 1];
-    t = t / a[l1 - 1];
-    v[i - 1] = t;
-    l2 = l1 + lenr[i - 1] - 1;
+    l1 = locr[i];
+    t = t / a[l1];
+    v[i] = t;
+    l2 = l1 + lenr[i] - 1;
     l1 = l1 + 1;
 
     // ***** This loop could be coded specially.
     for (l = l1; l <= l2; ++l) {
-      j = indr[l - 1];
-      w[j - 1] = w[j - 1] - t * a[l - 1];
+      j = indr[l];
+      w[j] = w[j] - t * a[l];
     }
   }
 
   // Compute residual for overdetermined systems.
-  for (k = nrank1; k <= n; ++k) {
-    j = q[k - 1];
-    resid = resid + abs(w[j - 1]);
+  for (k = nrank1; k < n; ++k) {
+    j = q[k];
+    resid = resid + abs(w[j]);
   }
 
   // Exit.
@@ -344,28 +344,28 @@ void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v, In
   // The code for L is the same as in lu6L,
   // but when a nonzero entry of v arises, we divide by
   // the corresponding entry of D or |D|.
-  l1 = lena + 1;
+  l1 = lena;
 
-  for (k = 1; k <= numL0; ++k) {
-    len = lenc[k - 1];
+  for (k = 0; k < numL0; ++k) {
+    len = lenc[k];
     l = l1;
     l1 = l1 - len;
-    ipiv = indr[l1 - 1];
-    vpiv = v[ipiv - 1];
+    ipiv = indr[l1];
+    vpiv = v[ipiv];
 
     if (abs(vpiv) > small) {
       // ***** This loop could be coded specially.
-      for (Index ldummy = 1; ldummy <= len; ++ldummy) {
+      for (Index ldummy = 0; ldummy < len; ++ldummy) {
         l = l - 1;
-        j = indc[l - 1];
-        v[j - 1] = v[j - 1] + a[l - 1] * vpiv;
+        j = indc[l];
+        v[j] = v[j] + a[l] * vpiv;
       }
 
       // Find diag = U(ipiv,ipiv) and divide by diag or |diag|.
-      l = locr[ipiv - 1];
-      diag = a[l - 1];
+      l = locr[ipiv];
+      diag = a[l];
       if (mode == 2) diag = abs(diag);
-      v[ipiv - 1] = vpiv / diag;
+      v[ipiv] = vpiv / diag;
     }
   }
 }

@@ -29,13 +29,13 @@ using std::min;
 //
 // If  mode .ge. 3,  v  and  w  must not be the same arrays.
 //
-// lenc(*)  and  locc(*)  are not used.
+// lenc  and  locc  are not used.
 //
 // 09 May 1988: First F77 version.
 // 30 Jan 1996: Converted to lower case (finally!).
 // 03 Mar 2004: Time to abolish the computed go to!!
 // 14 Jul 2011: v = L'*v fixed.
-void lu6mul_1b(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
+void lu6mul(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
             Index lena, Index* __restrict luparm, double* __restrict parmlu,
             const double* __restrict a, const Index* __restrict indc,
             const Index* __restrict indr, const Index* __restrict ip,
@@ -67,12 +67,12 @@ void lu6mul_1b(Index mode, Index m, Index n, double* __restrict v, double* __res
   // mode = 1 or 5.    Set  v = L*v.
   // ==================================================================
 L100:
-  l1 = lena + 1 - lenl;
-  for (l = l1; l <= lena; ++l) {
-    i = indr[l - 1];
-    if (v[i - 1] != kZero) {
-      j = indc[l - 1];
-      v[j - 1] = v[j - 1] - a[l - 1] * v[i - 1];
+  l1 = lena - lenl;
+  for (l = l1; l < lena; ++l) {
+    i = indr[l];
+    if (v[i] != kZero) {
+      j = indc[l];
+      v[j] = v[j] - a[l] * v[i];
     }
   }
 
@@ -84,12 +84,12 @@ L100:
   //              The first column is at the end of memory.
   // ==================================================================
 L200:
-  l1 = lena + 1 - lenl;
-  for (l = lena; l >= l1; --l) {
-    j = indc[l - 1];
-    if (v[j - 1] != kZero) {
-      i = indr[l - 1];
-      v[i - 1] = v[i - 1] - a[l - 1] * v[j - 1];
+  l1 = lena - lenl;
+  for (l = lena - 1; l >= l1; --l) {
+    j = indc[l];
+    if (v[j] != kZero) {
+      i = indr[l];
+      v[i] = v[i] - a[l] * v[j];
     }
   }
 
@@ -101,33 +101,33 @@ L200:
   // ==================================================================
 
   // Find the last nonzero in  w(*).
-  // (If there is none, the loop leaves klast = 0, as the Fortran DO.)
+  // (If there is none, the loop leaves klast = -1.)
 L300:
-  for (klast = n; klast >= 1; --klast) {
-    j = iq[klast - 1];
-    if (w[j - 1] != kZero) goto L320;
+  for (klast = n - 1; klast >= 0; --klast) {
+    j = iq[klast];
+    if (w[j] != kZero) goto L320;
   }
 
 L320:
-  klast = min(klast, nrank);
-  for (k = klast + 1; k <= m; ++k) {
-    i = ip[k - 1];
-    v[i - 1] = kZero;
+  klast = min(klast, nrank - 1);
+  for (k = klast + 1; k < m; ++k) {
+    i = ip[k];
+    v[i] = kZero;
   }
 
-  // Form U*w, using rows 1 to klast of U.
-  for (k = 1; k <= klast; ++k) {
+  // Form U*w, using rows 0 to klast of U.
+  for (k = 0; k <= klast; ++k) {
     t = kZero;
-    i = ip[k - 1];
-    l1 = locr[i - 1];
-    l2 = l1 + lenr[i - 1] - 1;
+    i = ip[k];
+    l1 = locr[i];
+    l2 = l1 + lenr[i] - 1;
 
     for (l = l1; l <= l2; ++l) {
-      j = indr[l - 1];
-      t = t + a[l - 1] * w[j - 1];
+      j = indr[l];
+      t = t + a[l] * w[j];
     }
 
-    v[i - 1] = t;
+    v[i] = t;
   }
 
   if (mode == 5) goto L100;
@@ -139,28 +139,28 @@ L320:
 
   // Find the last nonzero in  v(*).
 L400:
-  for (klast = m; klast >= 1; --klast) {
-    i = ip[klast - 1];
-    if (v[i - 1] != kZero) goto L420;
+  for (klast = m - 1; klast >= 0; --klast) {
+    i = ip[klast];
+    if (v[i] != kZero) goto L420;
   }
 
 L420:
-  klast = min(klast, nrank);
+  klast = min(klast, nrank - 1);
 
-  for (j = 1; j <= n; ++j) {
-    w[j - 1] = kZero;
+  for (j = 0; j < n; ++j) {
+    w[j] = kZero;
   }
 
-  for (k = 1; k <= klast; ++k) {
-    i = ip[k - 1];
-    t = v[i - 1];
+  for (k = 0; k <= klast; ++k) {
+    i = ip[k];
+    t = v[i];
     if (t == kZero) continue;  // go to 480
-    l1 = locr[i - 1];
-    l2 = l1 + lenr[i - 1] - 1;
+    l1 = locr[i];
+    l2 = l1 + lenr[i] - 1;
 
     for (l = l1; l <= l2; ++l) {
-      j = indr[l - 1];
-      w[j - 1] = w[j - 1] + a[l - 1] * t;
+      j = indr[l];
+      w[j] = w[j] + a[l] * t;
     }
   }
 }

@@ -35,28 +35,35 @@ void shift_index_contents(Index d, Index m, Index n, Index lena, Index* luparm, 
   }
 }
 
-}  // namespace detail
-
-void lu6sol(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm, double* parmlu, const double* a, const Index* indc, const Index* indr, const Index* p, const Index* q, const Index* lenc, const Index* lenr, const Index* locc, const Index* locr, Index& inform) {
-  detail::shift_index_contents(+1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
-  try {
-    lu6sol_1b(mode, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr, locc, locr, inform);
-  } catch (...) {
-    detail::shift_index_contents(-1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
-    throw;
-  }
-  detail::shift_index_contents(-1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
+// Calls from the update routines (still on 1-based contents) to the
+// converted routines: shift the index contents for the duration of the call.
+void lu6L_1b(Index& inform, Index m, Index n, double* v, Index lena, Index* luparm,
+             double* parmlu, const double* a, const Index* indc, const Index* indr,
+             const Index* lenc) {
+  Index* c = const_cast<Index*>(indc);
+  Index* r = const_cast<Index*>(indr);
+  shift_index_contents(-1, 0, 0, lena, nullptr, c, r, nullptr, nullptr, nullptr, nullptr,
+                       nullptr, nullptr, nullptr, nullptr);
+  lu6L(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
+  shift_index_contents(+1, 0, 0, lena, nullptr, c, r, nullptr, nullptr, nullptr, nullptr,
+                       nullptr, nullptr, nullptr, nullptr);
 }
 
-void lu6mul(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm, double* parmlu, const double* a, const Index* indc, const Index* indr, const Index* p, const Index* q, const Index* lenc, const Index* lenr, const Index* locc, const Index* locr) {
-  detail::shift_index_contents(+1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
-  try {
-    lu6mul_1b(mode, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr, locc, locr);
-  } catch (...) {
-    detail::shift_index_contents(-1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
-    throw;
-  }
-  detail::shift_index_contents(-1, m, n, lena, luparm, const_cast<Index*>(indc), const_cast<Index*>(indr), const_cast<Index*>(p), const_cast<Index*>(q), const_cast<Index*>(locc), const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
+}  // namespace detail
+
+void lu6mul_1b(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm,
+               double* parmlu, const double* a, const Index* indc, const Index* indr,
+               const Index* p, const Index* q, const Index* lenc, const Index* lenr,
+               const Index* locc, const Index* locr) {
+  auto sh = [&](Index d) {
+    detail::shift_index_contents(d, m, n, lena, luparm, const_cast<Index*>(indc),
+                                 const_cast<Index*>(indr), const_cast<Index*>(p),
+                                 const_cast<Index*>(q), const_cast<Index*>(locc),
+                                 const_cast<Index*>(locr), nullptr, nullptr, nullptr, nullptr);
+  };
+  sh(-1);
+  lu6mul(mode, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr, locc, locr);
+  sh(+1);
 }
 
 void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* v, double* w, Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform, double& diag, double& vnorm) {

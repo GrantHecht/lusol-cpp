@@ -481,7 +481,7 @@ void lu8mod_1b(Index mode, Index m, Index n, double beta, double* __restrict v,
   // If necessary, solve  L*v(new) = v.
   // (lu6sol with mode 1 is lu6L.)
   if (mode == 1) {
-    detail::lu6L(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
+    detail::lu6L_1b(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   }
 
   // ------------------------------------------------------------------

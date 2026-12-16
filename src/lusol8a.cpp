@@ -97,7 +97,7 @@ void lu8rpc_1b(Index mode1, Index mode2, Index m, Index n, Index jrep, double* _
   } else {
     if (mode2 == 1) {
       // Transform v = a(new) to satisfy  L*v = a(new).
-      detail::lu6L(inform, m, n, v_, lena, luparm, parmlu, a, indc, indr, lenc);
+      detail::lu6L_1b(inform, m, n, v_, lena, luparm, parmlu, a, indc, indr, lenc);
     }
 
     // Insert into  U  any nonzeros in the top of  v.
