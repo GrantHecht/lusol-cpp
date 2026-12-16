@@ -41,7 +41,13 @@
 //    lu8rpr) with inform -1, 0, 1 or 2, the factors are consistent and
 //    L*U = A - E, where A is the updated matrix and E collects what the
 //    update threw away:
-//      - entries of size <= parmlu(3) produced during the update;
+//      - entries of size <= parmlu(3) produced during the update, and
+//        products skipped because one factor is <= parmlu(3): parmlu(3)
+//        is compared with the factors, not with the product, so a skipped
+//        product can be much larger. lu8mod (and lu8dlr, lu8rpr) skips
+//        beta*y(i)*w(j), y = L\v, when |w(j)| <= parmlu(3) or
+//        |y(i)| <= parmlu(3); with |beta*v| or |w| large the dropped part
+//        of A is beta*v*w(dropped)' + beta*L*y(dropped)*w';
 //      - each row u of U deleted because it was judged negligible: the
 //        rank-revealing step deletes row nrank of U and lowers nrank.
 //        Then E gains (L e_k) u'. For lu8adr, lu8dlc and the lu8mod

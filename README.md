@@ -185,6 +185,14 @@ lusol::lu6sol(5, m, n, v, x, lena, luparm, parmlu, a, indc, indr, p, q,
 
 A complete program is in [`examples/example.cpp`](examples/example.cpp).
 
+Some behaviour of LUSOL that the port keeps, and that callers should know
+(details in `include/lusol/lusol.hpp`):
+
+* `parmlu(3)` (`small`) is an absolute drop tolerance. It is compared with
+  each factor of a product, not with the product: `lu8mod` (and `lu8dlr`,
+  `lu8rpr`) skips `beta*y(i)*w(j)`, `y = L\v`, when `|w(j)|` or `|y(i)|` is
+  at most `small`, however large the product.
+
 ## Building
 
 Requires CMake 3.20 or later and a C++20 compiler.
