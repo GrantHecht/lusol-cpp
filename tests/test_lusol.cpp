@@ -817,6 +817,31 @@ void test_tall_full_rank_updates() {
   }
 }
 
+// lu8dlc on a factorization of rank 0 (lusol8b.f read ip(0) in lu7for and
+// lu7rnk and returned nrank = -1).
+void test_lu8dlc_rank_zero() {
+  Dense A(3, 3);
+  LU f(3, 3, 200, 3, 0);
+  check(f.factor(A) == 1 && f.nrank() == 0, "lu8dlc rank 0: factor");
+  Index inform = -99;
+  lusol::lu8dlc(f.m, f.n, 2, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+                f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
+                f.locc.data(), f.locr.data(), inform);
+  f.n = 2;
+  check(inform == 0 && f.nrank() == 0, "lu8dlc rank 0: inform 0, nrank 0");
+  std::vector<Index> qs(f.q.begin(), f.q.begin() + 2);
+  std::sort(qs.begin(), qs.end());
+  check(qs[0] == 1 && qs[1] == 2, "lu8dlc rank 0: q is a permutation of 1..n-1");
+  Dense B(3, 2);
+  B(1, 1) = 5.0;
+  std::vector<double> v{0, 5, 0}, wv(3, 0.0);
+  inform = f.rpc(1, 1, 2, v, wv);
+  // inform 2 ("unstable"), as in LUSOL: lu8rpc compares the new diagonal
+  // with vnorm, the norm of the part of the column above row nrank, which
+  // is 0 here. The factors are exact.
+  check(inform == 2 && f.nrank() == 1 && factor_error(f, B) < 1e-14, "lu8dlc rank 0: later lu8rpc");
+}
+
 // nwh/lusol#7: rows added to a rank-deficient factorization, then one
 // deleted: lu8dlr lost the rank through the lu8mod defect nwh/lusol#9
 // (see test_lu8mod_below_rank).
@@ -885,6 +910,7 @@ int main(int argc, char** argv) {
   run("test_tight_storage_updates", test_tight_storage_updates);
   run("test_lu7asv_fill_at_end", test_lu7asv_fill_at_end);
   run("test_tall_full_rank_updates", test_tall_full_rank_updates);
+  run("test_lu8dlc_rank_zero", test_lu8dlc_rank_zero);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

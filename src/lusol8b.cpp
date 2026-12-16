@@ -277,6 +277,14 @@ void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm_,
   detail::lu7cyc(kdel, nrank, p_);
   detail::lu7cyc(kdel, n, q_);
 
+  // U has no rows: there is no spike to eliminate and the rank stays 0.
+  // (lusol8b.f calls lu7for and lu7rnk here, which read ip(0) and set
+  // nrank = -1.)
+  if (nrank == 0) {
+    inform = 0;
+    goto L990;
+  }
+
   detail::lu7for(m, n1, kdel, nrank, lena, luparm_, parmlu_, lenl, lenu, lrow, a_, indc_, indr_,
                  p_, q_, lenr_, locc_, locr_, inform, diag);
   if (inform == 7) goto L970;

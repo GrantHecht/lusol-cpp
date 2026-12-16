@@ -125,6 +125,9 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   past `lrow`, `lrow` is not raised, and the next row moved to the end of the
   file overwrites it. The port first lowers `lrow` past trailing free slots, so
   the row is recognised as the last one.
+* **`lu8dlc` with `nrank = 0`** (`lusol8b.f:321`). With no rows in `U`,
+  `lu8dlc` still calls `lu7for` and `lu7rnk`, which read `ip(0)` and set
+  `nrank = -1`. The port returns `inform = 0` with `nrank = 0`.
 
 ## Interface
 
