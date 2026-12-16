@@ -7,6 +7,7 @@
 // the reference is dropped.
 #include "lusol_internal.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace lusol {
@@ -599,7 +600,7 @@ L310:
   // Add multiples of  w  to the first  kfirst  rows of  U.
   // (This does not alter the trapezoidal form of  U.)
   // ------------------------------------------------------------------
-  for (k = 1; k <= kfirst; ++k) {
+  for (k = 1; k <= std::min(kfirst, nrank); ++k) {
     iv = ip(k);
     cv = v(iv);
     if (abs(cv) <= small) continue;  // go to 450

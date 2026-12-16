@@ -100,6 +100,12 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   pivot, as `lu8rpc` does. Reported upstream: [#9](https://github.com/nwh/lusol/issues/9); it is
   also the cause of [#7](https://github.com/nwh/lusol/issues/7) (rank lost when a row is deleted
   after dependent rows were added).
+* **`lu8mod`: adding `w` to the rows of `U`** (`lusol8b.f:669`,
+  `do 450 k = 1, kfirst`). `kfirst` is the pivotal position of the first
+  nonzero of `w`; it can exceed `nrank`, and on a wide matrix (`m < n`) it can
+  exceed `m`, so the loop reads `ip(k)` past the end of `ip` and adds `w` to
+  rows that are not part of `U` (after `lu7elm`, `v` still holds the entries it
+  eliminated). The port stops the loop at `min(kfirst, nrank)`.
 
 ## Interface
 

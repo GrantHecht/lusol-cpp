@@ -128,6 +128,15 @@ struct LU {
                   lenr.data(), locc.data(), locr.data(), inform);
     return inform;
   }
+  Index rpc(Index mode1, Index mode2, Index jrep, std::vector<double>& v,
+            std::vector<double>& wv) {
+    Index inform = -99;
+    double diag = 0, vnorm = 0;
+    lusol::lu8rpc(mode1, mode2, m, n, jrep, v.data(), wv.data(), lena, luparm.data(),
+                  parmlu.data(), a.data(), indc.data(), indr.data(), p.data(), q.data(),
+                  lenc.data(), lenr.data(), locc.data(), locr.data(), inform, diag, vnorm);
+    return inform;
+  }
   // stored_U: the entries stored in rows p(1..nrank). storage_ok: rows in
   // pivotal positions nrank+1..m are empty and every row of U lies in
   // 1..lrow. (lenU = stored_U() after lu1fac. After updates lenU can fall
@@ -518,6 +527,46 @@ void test_lu8mod_below_rank() {
   }
 }
 
+// After lu7elm, lu8mod must add w only to rows in positions 1..nrank: v
+// still holds the eliminated entries below, and on wide matrices the first
+// nonzero of w can lie past position m (lusol8b.f read ip(k) for k > m).
+void test_lu8mod_rows_beyond_rank() {
+  {  // square: w's first nonzero lies beyond the new rank
+    Dense A = diag_matrix({1.0, 0.0, 0.0});
+    LU f(3, 3, 200, 3, 0);
+    f.exact();
+    check(f.factor(A) == 1 && f.nrank() == 1, "w beyond rank: factor");
+    const Index jlast = f.q[2];  // the column in position 3
+    std::vector<double> v{0, 1, 1}, wv(3, 0.0);
+    wv[static_cast<size_t>(jlast - 1)] = 1.0;
+    for (Index i = 1; i < 3; ++i) A(i, jlast - 1) += 1.0;
+    Index inform = f.mod(1, 1.0, v, wv);
+    check(inform == 1 && f.nrank() == 2, "w beyond rank: inform 1, nrank 2");
+    check(f.storage_ok(), "w beyond rank: rows beyond nrank empty");
+    check(factor_error(f, A) < 1e-14, "w beyond rank: LU = A");
+    // A further update must see consistent storage.
+    std::vector<double> c{3, 0, 0}, dw(3, 0.0);
+    for (Index i = 0; i < 3; ++i) A(i, 0) = c[static_cast<size_t>(i)];
+    inform = f.rpc(1, 1, 1, c, dw);
+    check(inform >= -1 && inform <= 1 && f.storage_ok(), "w beyond rank: later lu8rpc");
+    check(factor_error(f, A) < 1e-14, "w beyond rank: later LU = A");
+  }
+  for (Index piv = 0; piv <= 2; ++piv) {  // wide: kfirst > m
+    Dense A(2, 4);
+    A(0, 0) = 1.0;
+    A(1, 1) = 1.0;
+    LU f(2, 4, 200, 4, piv);
+    f.exact();
+    check(f.factor(A) == 1 && f.nrank() == 2, "wide lu8mod: factor (rank 2 < n: inform 1)");
+    std::vector<double> v{1, 1}, wv{0, 0, 0, 0};
+    wv[static_cast<size_t>(f.q[3] - 1)] = 2.0;  // only the last column position
+    for (Index i = 0; i < 2; ++i) A(i, f.q[3] - 1) += 2.0;
+    Index inform = f.mod(1, 1.0, v, wv);
+    check(inform == 0 && f.storage_ok(), "wide lu8mod: inform 0, storage");
+    check(factor_error(f, A) < 1e-14, "wide lu8mod: LU = A");
+  }
+}
+
 // lu1fac leaves no stale rows beyond nrank and its row file ends at the
 // last row of U (lusol.f90 kept lenr < 0 or > 0 for those rows and set
 // lrow past entries it did not move; lu1rec later glued those entries onto
@@ -678,6 +727,7 @@ int main(int argc, char** argv) {
   run("test_errors", test_errors);
   run("test_updates", test_updates);
   run("test_lu8mod_below_rank", test_lu8mod_below_rank);
+  run("test_lu8mod_rows_beyond_rank", test_lu8mod_rows_beyond_rank);
   run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
   run("test_tight_storage_factor", test_tight_storage_factor);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
