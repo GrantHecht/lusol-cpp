@@ -39,8 +39,17 @@ printing is left out: the port never prints, and the print-control parameters
 `luparm(1)` and `luparm(2)` are ignored. The reference's Matlab interface is not
 part of this port.
 
-Deliberate differences from the reference, none of which changes the result of
-a valid call:
+## Differences from LUSOL
+
+The port follows LUSOL's arithmetic operation for operation, so on valid input
+where the reference is well defined it returns bitwise the same factors and
+statistics as the reference built with the same compiler. It differs where
+noted below. Each correction cites the reference source (`lusol.f90`,
+`lusol7b.f`, `lusol8b.f` of LUSOL at commit `e35b66d`), says what goes wrong
+there and what the port does instead, links the upstream report when there is
+one, and has a regression test in `tests/test_lusol.cpp`.
+
+### Interface
 
 * The routines validate scalar arguments (dimensions, non-null pointers, mode
   values, `luparm(6)` in 0–3) and throw `std::invalid_argument` on a violation.
@@ -51,6 +60,20 @@ a valid call:
 * On the internal "fatal error" path of `lu7rnk`, the reference's f90 version
   stops the program; the port returns `inform = 1`, as the reference's f77
   version of the same routine does.
+
+### Corrections
+
+* **`lu8mod`: uninitialised variables** (`lusol8b.f`: `jrep` is read at
+  `singlr = j1 .ne. jrep` but never assigned; `zero` is used for `diag` but
+  never defined). The port uses 0 for both. With `jrep = 0` the test always
+  reports a singular diagonal, so `lu8mod` moves row `klast` to position
+  `nrank` and lets `lu7rnk` choose its pivot: one more cyclic permutation, with
+  correct factors either way. `diag` is local to `lu8mod`, so the value of
+  `zero` has no effect. Reported upstream:
+  [#12](https://github.com/nwh/lusol/issues/12), [#13](https://github.com/nwh/lusol/issues/13).
+* **`lu8mod`, `lu8adr`, `lu8dlc`: `lu1rec` argument list** (`lusol8b.f`
+  calls `lu1rec` with the old nine-argument list, without `ilast`). The port
+  passes `ilast`. Reported upstream: [#11](https://github.com/nwh/lusol/issues/11).
 
 ## Interface
 
