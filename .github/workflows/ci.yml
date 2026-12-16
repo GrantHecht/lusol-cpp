@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, flags: "" }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++, flags: "" }
+          - { name: linux-asan-ubsan, os: ubuntu-latest, cc: clang, cxx: clang++,
+              flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" }
+          - { name: macos, os: macos-latest, cc: clang, cxx: clang++, flags: "" }
+          - { name: windows-msvc, os: windows-latest, cc: cl, cxx: cl, flags: "" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: bash
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+          -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/install"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Example
+        shell: bash
+        run: |
+          if [ -f build/examples/Release/lusol_example.exe ]; then
+            build/examples/Release/lusol_example.exe
+          else
+            build/examples/lusol_example
+          fi
+
+      - name: Install and consume with find_package
+        if: matrix.name != 'linux-asan-ubsan'
+        shell: bash
+        run: |
+          cmake --install build --config Release
+          cmake -S tests/package -B build-consumer -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_PREFIX_PATH="${{ github.workspace }}/install"
+          cmake --build build-consumer --config Release
+          if [ -f build-consumer/Release/consumer.exe ]; then
+            build-consumer/Release/consumer.exe
+          else
+            build-consumer/consumer
+          fi
