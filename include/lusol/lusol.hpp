@@ -93,6 +93,11 @@ using Index = std::int64_t;
 //          11 (not in LUSOL) some a(l), l <= nelem, is NaN or Inf: the
 //          call returns before touching the entries; luparm(10:30) and
 //          parmlu(10:16) are set as for the other error returns.
+//          inform 11 checks the input only. Finite entries whose
+//          elimination overflows are not detected: lu1fac can then return
+//          inform 0 or 1 with Inf or NaN in the factors (Umax = parmlu(12)
+//          is Inf). Scale A so that its entries are far from the overflow
+//          threshold.
 void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu,
             double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
             Index* locc, Index* locr, Index* iploc, Index* iqloc, Index* ipinv, Index* iqinv,

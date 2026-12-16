@@ -59,7 +59,10 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   Errors that LUSOL reports through `inform` are still reported through
   `inform`.
 * `lu1fac` returns `inform = 11` (a code LUSOL does not use) when an entry
-  `a(l)`, `l <= nelem`, is NaN or Inf, before touching the entries.
+  `a(l)`, `l <= nelem`, is NaN or Inf, before touching the entries. This
+  checks the input only: finite entries whose elimination overflows are not
+  detected, and `lu1fac` can then return `inform = 0` or `1` with Inf or NaN
+  in the factors (`parmlu(12)`, `Umax`, is then Inf).
 * On the internal "fatal error" path of `lu7rnk`, the reference's f90 version
   stops the program; the port returns `inform = 1`, as the reference's f77
   version of the same routine does.
