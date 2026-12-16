@@ -469,6 +469,24 @@ void test_updates() {
 // Fortran reference (README, "Differences from LUSOL"). Each fails on the
 // reference behaviour and passes on the port's.
 
+// P*U*Q is upper trapezoidal: row p(k) starts with its diagonal in column
+// q(k) and has no entry in an earlier column position.
+bool trapezoid_ok(const LU& f) {
+  std::vector<Index> pos(static_cast<size_t>(f.n) + 1, 0);
+  for (Index k = 1; k <= f.n; ++k) pos[static_cast<size_t>(f.q[static_cast<size_t>(k - 1)])] = k;
+  for (Index k = 1; k <= f.nrank(); ++k) {
+    const Index i = f.p[static_cast<size_t>(k - 1)];
+    const Index l1 = f.locr[static_cast<size_t>(i - 1)], len = f.lenr[static_cast<size_t>(i - 1)];
+    for (Index l = l1; l < l1 + len; ++l) {
+      const Index j = f.indr[static_cast<size_t>(l - 1)];
+      if (j < 1 || j > f.n) return false;
+      if (pos[static_cast<size_t>(j)] < k) return false;
+      if (l == l1 && pos[static_cast<size_t>(j)] != k) return false;
+    }
+  }
+  return true;
+}
+
 // lu1fac leaves no stale rows beyond nrank and its row file ends at the
 // last row of U (lusol.f90 kept lenr < 0 or > 0 for those rows and set
 // lrow past entries it did not move; lu1rec later glued those entries onto
@@ -509,6 +527,64 @@ void test_lu1fac_rows_beyond_rank() {
   }
 }
 
+// lu1fac with TRP or TCP and lena near minlen: the final compaction of the
+// factors assumed they end at lena, but TRP and TCP keep workspace above
+// them (lusol.f90 then overwrote blocks not yet moved: inform 1 with a U
+// that is not triangular, nwh/lusol#8). Every lena must give inform 7 or
+// factors that reproduce A.
+void test_tight_storage_factor() {
+  {  // nwh/lusol#8: 800 x 900 banded, rank deficient, TRP, lena 10000
+    const Index m = 800, n = 900;
+    Dense A(m, n);
+    for (Index i = 1; i <= m; ++i)
+      for (Index j = 1; j <= 10; ++j) {
+        const Index c = i + j - 5;
+        if (c >= 1 && c < n) A(i - 1, c - 1) = static_cast<double>(i);
+      }
+    for (Index lena : {10000, 11390, 12000, 100000}) {
+      LU f(m, n, lena, n, 1);
+      f.parmlu[0] = 1.5;
+      f.parmlu[1] = 1.5;
+      f.exact();
+      Index inform = f.factor(A);
+      std::string tag = "issue 8 lena=" + std::to_string(lena);
+      check(inform == 7 || inform == 1, tag + " inform " + std::to_string(inform));
+      if (inform == 1) {
+        check(trapezoid_ok(f), tag + " U trapezoidal");
+        check(factor_error(f, A) < 1e-12, tag + " LU = A");
+      }
+    }
+  }
+  for (Index piv = 0; piv <= 2; ++piv)
+    for (int kind = 0; kind < 3; ++kind) {
+      const Index m = kind == 2 ? 60 : 50, n = kind == 2 ? 70 : 50;
+      Dense A = random_sparse(m, n, kind == 0 ? 0.1 : 0.3, kind != 1);
+      if (kind == 1)  // rank deficient: duplicate some rows
+        for (Index i = 0; i < 10; ++i)
+          for (Index j = 0; j < n; ++j) A(m - 1 - i, j) = A(i, j);
+      LU big(m, n, 100000, std::max(m, n), piv);
+      big.factor(A);
+      const Index minlen = big.luparm[12];
+      Index n7 = 0, nok = 0;
+      for (Index lena = minlen / 2; lena <= 3 * minlen; lena += std::max<Index>(1, minlen / 40)) {
+        LU f(m, n, lena, std::max(m, n), piv);
+        f.exact();
+        Index inform = f.factor(A);
+        std::string tag = "tight lu1fac piv=" + std::to_string(piv) + " kind=" +
+                          std::to_string(kind) + " lena=" + std::to_string(lena);
+        if (inform == 7) {
+          ++n7;
+          continue;
+        }
+        ++nok;
+        check(inform == 0 || inform == 1, tag + " inform " + std::to_string(inform));
+        check(trapezoid_ok(f) && f.storage_ok(), tag + " storage");
+        check(factor_error(f, A) < 1e-12, tag + " LU = A");
+      }
+      check(n7 > 0 && nok > 0, "tight lu1fac sweep spans inform 7 and success");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -524,6 +600,7 @@ int main(int argc, char** argv) {
   run("test_errors", test_errors);
   run("test_updates", test_updates);
   run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
+  run("test_tight_storage_factor", test_tight_storage_factor);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

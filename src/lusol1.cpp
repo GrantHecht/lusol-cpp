@@ -183,7 +183,10 @@ void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm_
     lu = 0;
     ll = lena + 1;
     lm = lena2 + 1;
-    ltopl = ll - lenL - lenU;
+    // The factors end at lena2 (TRP and TCP keep workspace above it), so
+    // the blocks not yet moved start at lm - lenL - lenU. lusol.f90 uses
+    // ll - lenL - lenU, which is too high by lena - lena2.
+    ltopl = lm - lenL - lenU;
     lrow = lenU;
 
     for (k = 1; k <= nrank; ++k) {

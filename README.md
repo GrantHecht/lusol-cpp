@@ -82,6 +82,15 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   next row moved to the end of the row file. The update routines then work on
   rows that should be empty and return wrong factors. The port empties those
   rows, removes them from `lenU`, and sets `lrow = lu`.
+* **`lu1fac` with TRP or TCP: compaction of the factors** (`lusol.f90:616`,
+  `ltopl = ll - lenL - lenU`). TRP and TCP keep workspace in the last `m` (TRP)
+  or heap-length (TCP) entries of `a`, so the factors end at `lena2`, not
+  `lena`, and `ltopl` (where the blocks still to be moved start) is too high
+  by `lena - lena2`. With `lena` near `minlen` the compaction then overwrites
+  blocks before moving them: `inform = 1` with a `U` that is not triangular
+  and does not reproduce `A`. The port uses
+  `ltopl = lm - lenL - lenU` (`lm = lena2 + 1`). Reported upstream:
+  [#8](https://github.com/nwh/lusol/issues/8).
 
 ## Interface
 
