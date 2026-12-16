@@ -842,6 +842,15 @@ void test_lu8dlc_rank_zero() {
   check(inform == 2 && f.nrank() == 1 && factor_error(f, B) < 1e-14, "lu8dlc rank 0: later lu8rpc");
 }
 
+// TSP: no acceptable diagonal pivot gives inform 9, as documented
+// (lusol.f90 returned 1 with factors that do not reproduce A).
+void test_tsp_no_diagonal_pivot() {
+  Dense A(3, 3);
+  A(0, 1) = A(1, 0) = A(1, 2) = A(2, 1) = 1.0;
+  LU f(3, 3, 200, 3, 3);
+  check(f.factor(A) == 9, "TSP without a diagonal pivot gives inform 9");
+}
+
 // nwh/lusol#7: rows added to a rank-deficient factorization, then one
 // deleted: lu8dlr lost the rank through the lu8mod defect nwh/lusol#9
 // (see test_lu8mod_below_rank).
@@ -911,6 +920,7 @@ int main(int argc, char** argv) {
   run("test_lu7asv_fill_at_end", test_lu7asv_fill_at_end);
   run("test_tall_full_rank_updates", test_tall_full_rank_updates);
   run("test_lu8dlc_rank_zero", test_lu8dlc_rank_zero);
+  run("test_tsp_no_diagonal_pivot", test_tsp_no_diagonal_pivot);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

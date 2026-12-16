@@ -630,7 +630,11 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm_
       } else if (TSP) {
         lu1mSP(m, n, lena, maxmn, Ltol, maxcol, ibest, jbest, mbest, a_, indc_, q_, locc_,
                iqloc_);
-        if (ibest == 0) goto L990;
+        // No acceptable diagonal pivot: inform = 9, as documented and as in
+        // the spars2 branch below. (lusol.f90 exits normally here and
+        // lu1fac then reports success or rank deficiency with factors that
+        // do not reproduce A.)
+        if (ibest == 0) goto L985;
       }
 
       if (Ltri) {
