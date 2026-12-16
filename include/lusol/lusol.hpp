@@ -34,7 +34,9 @@
 // What the factors represent
 // --------------------------
 //  * After lu1fac with inform 0 or 1, L*U = A up to rounding, except
-//    that entries of size <= parmlu(3) (small) are dropped. With
+//    that entries of size <= parmlu(3) (small) are dropped, from A and
+//    from the fill-in. small is an absolute tolerance: on a badly scaled
+//    A the dropped entries can be large relative to max|A|. With
 //    inform 1, rows nrank+1..m of P*U*Q are empty; w(j) <= 0 flags the
 //    columns that appear dependent on the others, as in lu1fac's
 //    documentation: those in positions nrank+1..n and those whose

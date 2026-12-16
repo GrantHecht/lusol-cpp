@@ -229,10 +229,51 @@ when lusol-cpp is the top-level project, off otherwise).
 
 ## Status
 
-**Work in progress; not yet validated.** All routines listed above are
-translated and the library builds, but the port has not yet been verified
-against the reference Fortran, and the repository's own tests do not all pass
-yet. Do not rely on it until this section says otherwise.
+**Stage 1 (a faithful 1-based port) is complete; the interface is still
+temporary (see [Interface](#interface-1)).**
+
+* Every routine listed above was compared with the reference Fortran (LUSOL
+  `e35b66d`, built with gfortran) operation by operation: factorizations with
+  all four pivoting options on square, tall, wide, rank-deficient, zero, badly
+  scaled, dense and storage-starved matrices; solves and products in every
+  mode; and long sequences of mixed updates. Against the reference with the
+  corrections listed under [Differences from LUSOL](#differences-from-lusol)
+  applied, the port's factors, solves, statistics and return codes were
+  bitwise identical on all 2.4 million operations of six runs (three seeds,
+  two problem scales; 1402 or 2774 cases per run). Against the unmodified
+  reference they were identical on every operation compared, that is, on
+  every operation before a case first reaches one of those defects.
+* Where `L*U` differs from `A` by more than `1e-8` relative to `A` (in both
+  implementations alike), every instance is accounted for by a part of the
+  error that was measured or bounded along the sequence: entries at most
+  `parmlu(3)` dropped, products dropped by the `lu8mod` family with a factor
+  at most `parmlu(3)`, rows of `U` deleted as negligible, rounding on badly
+  scaled sequences (bounded by `1e3 * eps * max(m, n)` times the size of `A`
+  and `U`, summed over the steps), or `lu8rpc` called with `mode1 = 0` while
+  `U` held entries in column `jrep`.
+* The repository's tests pass, also under AddressSanitizer and
+  UndefinedBehaviorSanitizer, and the comparison runs are clean under both.
+* Speed, measured against the reference on LP-basis-like square matrices
+  (factorization with TPP and TRP, solves with `A` and `A'`, and 100 column
+  replacements with a solve after each), x86-64, `-O3` without `-march`,
+  minimum of 9 repetitions, three matrices per size. Median time of the port
+  divided by the time of the reference:
+
+  | m | compiler | factor TPP / TRP | solve TPP / TRP | update TPP / TRP |
+  |---|---|---|---|---|
+  | 10000 | clang++ 22 | 0.97 / 0.94 | 0.93 / 0.90 | 0.96 / 0.98 |
+  | 50000 | clang++ 22 | 0.99 / 0.98 | 0.94 / 0.95 | 0.96 / 0.97 |
+  | 10000 | g++ 16 | 0.96 / 1.01 | 1.04 / 1.00 | 1.01 / 0.98 |
+  | 50000 | g++ 16 | 1.00 / 1.03 | 0.99 / 1.01 | 1.00 / 0.99 |
+
+  The reference was built with gfortran 16 in both cases. Smaller matrices
+  (m = 1000) are left out: on them the unmodified reference runs into defects
+  that the port corrects (the update sequences diverge, and one run stops in
+  `lu7rnk`), so the two do not do the same work. These figures were taken
+  before the last two corrections (`lu8rpc` at rank 0, and `lu1ful`'s
+  pointers no longer declared non-overlapping); the first adds one test per
+  call to `lu8rpc`, the second touches the copy and packing loops of the dense
+  phase, not its elimination kernels. They were not re-timed.
 
 ## License
 
