@@ -2699,9 +2699,12 @@ static inline void dense_axpy(Index len, double t, const double* __restrict x,
 // lu1ful computes a dense (full) LU factorization of the
 // mleft by nleft matrix that remains to be factored at the
 // beginning of the nrowu-th pass through the main loop of lu1fad.
+// d_ points into a_ (d = a(lD), lD = lu1 - lenD): after D is copied to
+// a(1:lenD), the packed L and U can overwrite a(lD:lu1-1), read through d_, so
+// a_ and d_ are not __restrict.
 void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
             Index nleft, Index nrank, Index nrowu, Index& lenL, Index& lenU, Index& nsing,
-            bool keepLU, double small, double* __restrict a_, double* __restrict d_,
+            bool keepLU, double small, double* a_, double* d_,
             Index* __restrict indc_, Index* __restrict indr_, Index* __restrict p_,
             Index* __restrict q_, Index* __restrict lenc_, Index* __restrict lenr_,
             Index* __restrict locc_, Index* __restrict ipinv_, Index* __restrict ipvt_) {

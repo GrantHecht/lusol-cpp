@@ -142,7 +142,7 @@ void lu1slk(Index m, Index n, Index lena, const Index* __restrict q_,
 
 void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
             Index nleft, Index nrank, Index nrowu, Index& lenL, Index& lenU, Index& nsing,
-            bool keepLU, double small, double* __restrict a_, double* __restrict d_,
+            bool keepLU, double small, double* a_, double* d_,
             Index* __restrict indc_, Index* __restrict indr_, Index* __restrict p_,
             Index* __restrict q_, Index* __restrict lenc_, Index* __restrict lenr_,
             Index* __restrict locc_, Index* __restrict ipinv_, Index* __restrict ipvt_);
