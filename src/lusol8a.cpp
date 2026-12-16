@@ -5,6 +5,7 @@
 // Port of lusol.f90: lu8rpc (replace a column; "lusol8a").
 #include "lusol_internal.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace lusol {
@@ -199,7 +200,10 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     //
     // nrank stays the same.
     detail::lu7cyc(krep, klast, p_);
-    detail::lu7cyc(krep, klast, q_);
+    // klast = nrank + 1 = n + 1 is possible after lu7elm above (m > n).
+    // q has n entries: column jrep goes to position n. lusol.f90 cycles
+    // q through q(klast), one past its end.
+    detail::lu7cyc(krep, std::min(klast, n), q_);
 
     detail::lu7for(m, n, krep, klast, lena, luparm_, parmlu_, lenL, lenU, lrow, a_, indc_, indr_,
                    p_, q_, lenr_, locc_, locr_, inform, diag);

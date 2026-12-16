@@ -106,6 +106,11 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   exceed `m`, so the loop reads `ip(k)` past the end of `ip` and adds `w` to
   rows that are not part of `U` (after `lu7elm`, `v` still holds the entries it
   eliminated). The port stops the loop at `min(kfirst, nrank)`.
+* **`lu8rpc`: column permutation on a tall matrix at full column rank**
+  (`lusol.f90:6463`, `call lu7cyc( krep, klast, q )`). When `lu7elm` raises
+  the rank to `n + 1` (`m > n`), `klast = n + 1` and the cyclic permutation of
+  `q` reads and writes `q(n+1)`. This also happens inside `lu8mod` (and so
+  `lu8dlr`, `lu8rpr`). The port cycles `q` up to `min(klast, n)`.
 
 ## Interface
 

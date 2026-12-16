@@ -665,6 +665,42 @@ void test_tight_storage_factor() {
     }
 }
 
+// Tall matrix at full column rank: replacing a column with one that has
+// entries below the triangle raises nrank to n+1 inside lu8rpc; the column
+// permutation must stop at position n (lusol.f90 cycled q through q(n+1)).
+// The same state arises in lu8mod (via lu8dlr, lu8rpr).
+void test_tall_full_rank_updates() {
+  for (Index piv = 0; piv <= 2; ++piv) {
+    Dense A(4, 1);
+    A(0, 0) = 1.0;
+    LU f(4, 1, 200, 4, piv);
+    f.exact();
+    check(f.factor(A) == 0 && f.nrank() == 1, "tall lu8rpc: factor");
+    std::vector<double> v{0, 2, 0, 3}, wv(1, 0.0);
+    A(0, 0) = 0.0;
+    A(1, 0) = 2.0;
+    A(3, 0) = 3.0;
+    Index inform = f.rpc(1, 1, 1, v, wv);
+    check(inform == 0 && f.nrank() == 1, "tall lu8rpc: inform 0, nrank 1, got " +
+                                             std::to_string(inform) + " " +
+                                             std::to_string(f.nrank()));
+    check(f.storage_ok() && factor_error(f, A) < 1e-14, "tall lu8rpc: LU = A");
+  }
+  for (Index piv = 0; piv <= 2; ++piv) {
+    Dense A(3, 2);
+    A(0, 0) = 1.0;
+    A(1, 1) = 1.0;
+    LU f(3, 2, 200, 3, piv);
+    f.exact();
+    check(f.factor(A) == 0 && f.nrank() == 2, "tall lu8mod: factor");
+    std::vector<double> v{0, 0, 1}, wv{1, 0};
+    A(2, 0) = 1.0;
+    Index inform = f.mod(1, 1.0, v, wv);
+    check(inform == 0 && f.nrank() == 2, "tall lu8mod: inform 0, nrank 2");
+    check(f.storage_ok() && factor_error(f, A) < 1e-14, "tall lu8mod: LU = A");
+  }
+}
+
 // nwh/lusol#7: rows added to a rank-deficient factorization, then one
 // deleted: lu8dlr lost the rank through the lu8mod defect nwh/lusol#9
 // (see test_lu8mod_below_rank).
@@ -730,6 +766,7 @@ int main(int argc, char** argv) {
   run("test_lu8mod_rows_beyond_rank", test_lu8mod_rows_beyond_rank);
   run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
   run("test_tight_storage_factor", test_tight_storage_factor);
+  run("test_tall_full_rank_updates", test_tall_full_rank_updates);
   run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
