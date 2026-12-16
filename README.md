@@ -1,2 +1,127 @@
 # lusol-cpp
-C++ port of LUSOL, the sparse LU factorization package from Stanford's Systems Optimization Laboratory (independent port, not a Stanford release)
+
+An independent C++ port of LUSOL — not a Stanford release, and not affiliated
+with or endorsed by Stanford University or the Systems Optimization Laboratory.
+
+LUSOL computes and maintains sparse LU factors of a square or rectangular,
+possibly singular, sparse matrix. It was written by Michael Saunders and
+colleagues at the Systems Optimization Laboratory (SOL), Stanford University,
+and is described in
+
+> P. E. Gill, W. Murray, M. A. Saunders and M. H. Wright (1987),
+> Maintaining LU factors of a general sparse matrix,
+> *Linear Algebra and its Applications* 88/89, 239–270.
+
+This repository is a direct, routine-by-routine C++20 translation of the
+Fortran in the standalone LUSOL distribution
+[nwh/lusol](https://github.com/nwh/lusol) at commit
+[`e35b66d`](https://github.com/nwh/lusol/tree/e35b66d23729936bd475b31d933feca2b0021a13).
+It follows the reference's algorithms exactly: the same pivot order, the same
+fill, the same storage layout, the same parameters (`luparm`, `parmlu`) and the
+same return codes. It has no dependencies beyond the C++ standard library.
+
+## What is ported
+
+| Routine | Purpose |
+|---|---|
+| `lu1fac` | Factorize `A = L U` with threshold partial (TPP), rook (TRP), complete (TCP) or symmetric (TSP) pivoting, including the switch to a dense LU (`lu1ful`, `lu1DPP`, `lu1DCP`) and the heap used by TCP |
+| `lu6sol` | Solve with `L`, `L'`, `U`, `U'`, `A`, `A'` (modes 1–6) and the symmetric modes 7–8 |
+| `lu6mul` | Multiply by `L`, `L'`, `U`, `U'`, `A`, `A'` |
+| `lu8rpc` | Replace a column (Bartels–Golub update) |
+| `lu8adc`, `lu8dlc` | Add / delete a column |
+| `lu8adr`, `lu8dlr` | Add / delete a row |
+| `lu8rpr` | Replace a row |
+| `lu8mod` | Rank-one modification `A + beta v w'` |
+
+All internal routines (`lu1fad`, `lu1gau`, `lu1mar`, `lu7for`, …) keep their
+LUSOL names, and every function cites the reference routine it ports. Only
+printing is left out: the port never prints, and the print-control parameters
+`luparm(1)` and `luparm(2)` are ignored. The reference's Matlab interface is not
+part of this port.
+
+Deliberate differences from the reference, none of which changes the result of
+a valid call:
+
+* The routines validate scalar arguments (dimensions, non-null pointers, mode
+  values, `luparm(6)` in 0–3) and throw `std::invalid_argument` on a violation.
+  Errors that LUSOL reports through `inform` are still reported through
+  `inform`.
+* On the internal "fatal error" path of `lu7rnk`, the reference's f90 version
+  stops the program; the port returns `inform = 1`, as the reference's f77
+  version of the same routine does.
+
+## Interface
+
+`#include <lusol/lusol.hpp>`. Each function has the arguments of the LUSOL
+routine of the same name, as exported by the reference's C interface
+(`clusol.h`): integers are `lusol::Index` (`std::int64_t`, as in the reference
+build), arrays are passed as pointers to their first element, and every index
+stored in an array is **1-based**, exactly as in LUSOL. For example
+`luparm[5]` is LUSOL's `luparm(6)`. As in LUSOL, the caller provides arrays of
+the documented lengths. The meaning of each parameter and return code is
+summarized in `include/lusol/lusol.hpp` and documented in full in the
+reference source.
+
+```cpp
+#include <lusol/lusol.hpp>
+
+// a, indc, indr (length lena) hold the nelem entries (aij, i, j), 1-based;
+// luparm/parmlu (30 each) hold the parameters (see examples/example.cpp).
+lusol::Index inform = 0;
+lusol::lu1fac(m, n, nelem, lena, luparm, parmlu, a, indc, indr, p, q,
+              lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv, w, inform);
+
+// Solve A x = b: v holds b on entry, x is returned in w.
+lusol::lu6sol(5, m, n, v, x, lena, luparm, parmlu, a, indc, indr, p, q,
+              lenc, lenr, locc, locr, inform);
+```
+
+A complete program is in [`examples/example.cpp`](examples/example.cpp).
+
+## Building
+
+Requires CMake 3.20 or later and a C++20 compiler.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build
+cmake --install build --prefix /your/prefix   # optional
+```
+
+Use it from CMake either way:
+
+```cmake
+# as a subdirectory
+add_subdirectory(lusol-cpp)
+target_link_libraries(app PRIVATE lusol::lusol)
+
+# or after installing
+find_package(lusol REQUIRED)
+target_link_libraries(app PRIVATE lusol::lusol)
+```
+
+Options: `LUSOL_BUILD_TESTS`, `LUSOL_BUILD_EXAMPLES`, `LUSOL_INSTALL` (all on
+when lusol-cpp is the top-level project, off otherwise).
+
+## Status
+
+**Work in progress; not yet validated.** All routines listed above are
+translated and the library builds, but the port has not yet been verified
+against the reference Fortran, and the repository's own tests do not all pass
+yet. Do not rely on it until this section says otherwise.
+
+## License
+
+Like LUSOL, lusol-cpp is available under the MIT license or the BSD license, at
+your option (`SPDX-License-Identifier: MIT OR BSD-3-Clause`). See
+[LICENSE](LICENSE), which reproduces LUSOL's license file verbatim.
+
+## Credits
+
+LUSOL: Michael Saunders (Systems Optimization Laboratory, Stanford University),
+with the contributions recorded in the reference source, among them Philip
+Gill, Walter Murray and Margaret Wright (co-authors of the paper above),
+Michael O'Sullivan (threshold complete pivoting) and Ding Ma (rook pivoting
+efficiency). Standalone distribution and Matlab interface: Nick Henderson.
+C++ port: Grant Hecht.
