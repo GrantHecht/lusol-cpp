@@ -286,27 +286,10 @@ complete; the interface is still temporary (see [Interface](#interface-1)).**
   `U` held entries in column `jrep`.
 * The repository's tests pass, also under AddressSanitizer and
   UndefinedBehaviorSanitizer, and the comparison runs are clean under both.
-* Speed, measured against the reference on LP-basis-like square matrices
-  (factorization with TPP and TRP, solves with `A` and `A'`, and 100 column
-  replacements with a solve after each), x86-64, `-O3` without `-march`,
-  minimum of 9 repetitions, three matrices per size. Median time of the port
-  divided by the time of the reference:
-
-  | m | compiler | factor TPP / TRP | solve TPP / TRP | update TPP / TRP |
-  |---|---|---|---|---|
-  | 10000 | clang++ 22 | 0.97 / 0.94 | 0.93 / 0.90 | 0.96 / 0.98 |
-  | 50000 | clang++ 22 | 0.99 / 0.98 | 0.94 / 0.95 | 0.96 / 0.97 |
-  | 10000 | g++ 16 | 0.96 / 1.01 | 1.04 / 1.00 | 1.01 / 0.98 |
-  | 50000 | g++ 16 | 1.00 / 1.03 | 0.99 / 1.01 | 1.00 / 0.99 |
-
-  The reference was built with gfortran 16 in both cases. Smaller matrices
-  (m = 1000) are left out: on them the unmodified reference runs into defects
-  that the port corrects (the update sequences diverge, and one run stops in
-  `lu7rnk`), so the two do not do the same work. These figures were taken
-  before the last two corrections (`lu8rpc` at rank 0, and `lu1ful`'s
-  pointers no longer declared non-overlapping); the first adds one test per
-  call to `lu8rpc`, the second touches the copy and packing loops of the dense
-  phase, not its elimination kernels. They were not re-timed.
+* Speed: the earlier comparison with the reference was invalid (its
+  factorizations of the larger matrices ran out of storage, so the timed
+  solves and updates ran on incomplete factors); the measurement is being
+  repeated.
 
 ## License
 
