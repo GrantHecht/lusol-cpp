@@ -10,7 +10,6 @@
 
 namespace lusol {
 
-using detail::F1;
 using detail::kZero;
 using std::abs;
 
@@ -47,36 +46,28 @@ using std::abs;
 //        =  7  if the update was not completed (lack of storage).
 //        =  8  if jrep is not between 1 and n.
 void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
-            double* __restrict w_, Index lena, Index* __restrict luparm_,
-            double* __restrict parmlu_, double* __restrict a_, Index* __restrict indc_,
-            Index* __restrict indr_, Index* __restrict p_, Index* __restrict q_,
-            Index* __restrict lenc_, Index* __restrict lenr_, Index* __restrict locc_,
-            Index* __restrict locr_, Index& inform, double& diag, double& vnorm) {
-  detail::check_update_args("lu8rpc", m, n, lena, luparm_, parmlu_, a_, indc_, indr_, p_, q_,
-                            lenc_, lenr_, locc_, locr_);
+            double* __restrict w, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict p, Index* __restrict q,
+            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform, double& diag, double& vnorm) {
+  detail::check_update_args("lu8rpc", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
+                            lenc, lenr, locc, locr);
   detail::check_mode("lu8rpc", "mode1", mode1, 0, 1);
   detail::check_mode("lu8rpc", "mode2", mode2, 0, 2);
   detail::check_vector("lu8rpc", "v", v_, mode2 != 0);
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indr{indr_};
-  F1 p{p_};
-  F1 q{q_};
-  F1 lenr{lenr_};
-  F1 locr{locr_};
 
   bool singlr = false;
   Index iw = 0, j1 = 0, jsing = 0, klast = 0, krep = 0, l1 = 0, lenL = 0, lenU = 0;
   Index lrow = 0, nrank = 0, nrank0 = 0;
   double Utol1 = 0, Utol2 = 0;
 
-  nrank = luparm(16);
-  lenL = luparm(23);
-  lenU = luparm(24);
-  lrow = luparm(25);
-  Utol1 = parmlu(4);
-  Utol2 = parmlu(5);
+  nrank = luparm[15];
+  lenL = luparm[22];
+  lenU = luparm[23];
+  lrow = luparm[24];
+  Utol1 = parmlu[3];
+  Utol2 = parmlu[4];
   nrank0 = nrank;
   diag = kZero;
   vnorm = kZero;
@@ -93,9 +84,9 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     krep = n + 1;
     do {
       krep = krep - 1;
-    } while (q(krep) != jrep);
+    } while (q[krep - 1] != jrep);
   } else {
-    detail::lu7zap(m, n, jrep, krep, lena, lenU, lrow, nrank, a_, indr_, p_, q_, lenr_, locr_);
+    detail::lu7zap(m, n, jrep, krep, lena, lenU, lrow, nrank, a, indr, p, q, lenr, locr);
   }
 
   // ------------------------------------------------------------------
@@ -106,14 +97,14 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   } else {
     if (mode2 == 1) {
       // Transform v = a(new) to satisfy  L*v = a(new).
-      detail::lu6L(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
+      detail::lu6L(inform, m, n, v_, lena, luparm, parmlu, a, indc, indr, lenc);
     }
 
     // Insert into  U  any nonzeros in the top of  v.
     // row  p(klast)  will contain the last nonzero in pivotal order.
     // Note that  klast  will be in the range  ( 0, nrank ).
-    detail::lu7add(m, n, jrep, v_, lena, luparm_, parmlu_, lenL, lenU, lrow, nrank, a_, indr_,
-                   p_, lenr_, locr_, inform, klast, vnorm);
+    detail::lu7add(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indr,
+                   p, lenr, locr, inform, klast, vnorm);
     if (inform == 7) goto L970;
   }
 
@@ -143,8 +134,8 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   } else if (nrank < m) {
     // Eliminate any "c"s (in either case).
     // Row nrank + 1 may end up containing one nonzero.
-    detail::lu7elm(m, n, jrep, v_, lena, luparm_, parmlu_, lenL, lenU, lrow, nrank, a_, indc_,
-                   indr_, p_, q_, lenr_, locc_, locr_, inform, diag);
+    detail::lu7elm(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indc,
+                   indr, p, q, lenr, locc, locr, inform, diag);
     if (inform == 7) goto L970;
 
     if (inform == 1) {
@@ -173,8 +164,8 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     if (krep < nrank) {
       klast = nrank;
     } else {
-      q(krep) = q(nrank);
-      q(nrank) = jrep;
+      q[krep - 1] = q[nrank - 1];
+      q[nrank - 1] = jrep;
       krep = nrank;
     }
   }
@@ -204,14 +195,14 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     // the front of the new krep-th row.
     //
     // nrank stays the same.
-    detail::lu7cyc(krep, klast, p_);
+    detail::lu7cyc(krep, klast, p);
     // klast = nrank + 1 = n + 1 is possible after lu7elm above (m > n).
     // q has n entries: column jrep goes to position n. lusol.f90 cycles
     // q through q(klast), one past its end.
-    detail::lu7cyc(krep, std::min(klast, n), q_);
+    detail::lu7cyc(krep, std::min(klast, n), q);
 
-    detail::lu7for(m, n, krep, klast, lena, luparm_, parmlu_, lenL, lenU, lrow, a_, indc_, indr_,
-                   p_, q_, lenr_, locc_, locr_, inform, diag);
+    detail::lu7for(m, n, krep, klast, lena, luparm, parmlu, lenL, lenU, lrow, a, indc, indr,
+                   p, q, lenr, locc, locr, inform, diag);
     if (inform == 7) goto L970;
     krep = klast;
 
@@ -224,16 +215,16 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   // Test for singularity in column krep (where krep .le. nrank).
   // ------------------------------------------------------------------
   diag = kZero;
-  iw = p(krep);
-  singlr = lenr(iw) == 0;
+  iw = p[krep - 1];
+  singlr = lenr[iw - 1] == 0;
 
   if (!singlr) {
-    l1 = locr(iw);
-    j1 = indr(l1);
+    l1 = locr[iw - 1];
+    j1 = indr[l1 - 1];
     singlr = j1 != jrep;
 
     if (!singlr) {
-      diag = a(l1);
+      diag = a[l1 - 1];
       singlr = abs(diag) <= Utol1 || abs(diag) <= Utol2 * vnorm;
     }
   }
@@ -242,11 +233,11 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     // Perform cyclic permutations to move column jrep to the end.
     // Move the corresponding row to position nrank
     // then eliminate the resulting row spike.
-    detail::lu7cyc(krep, nrank, p_);
-    detail::lu7cyc(krep, n, q_);
+    detail::lu7cyc(krep, nrank, p);
+    detail::lu7cyc(krep, n, q);
 
-    detail::lu7for(m, n, krep, nrank, lena, luparm_, parmlu_, lenL, lenU, lrow, a_, indc_,
-                   indr_, p_, q_, lenr_, locc_, locr_, inform, diag);
+    detail::lu7for(m, n, krep, nrank, lena, luparm, parmlu, lenL, lenU, lrow, a, indc,
+                   indr, p, q, lenr, locc, locr, inform, diag);
     if (inform == 7) goto L970;
   }
 
@@ -257,8 +248,8 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     jsing = 0;
     if (singlr) jsing = jrep;
 
-    detail::lu7rnk(m, n, jsing, lena, parmlu_, lenL, lenU, lrow, nrank, a_, indc_, indr_, p_,
-                   q_, lenr_, locc_, locr_, inform, diag);
+    detail::lu7rnk(m, n, jsing, lena, parmlu, lenL, lenU, lrow, nrank, a, indc, indr, p,
+                   q, lenr, locc, locr, inform, diag);
   }
 
   // ------------------------------------------------------------------
@@ -290,13 +281,13 @@ L980:
 
   // Exit.
 L990:
-  (void)w_;
-  luparm(10) = inform;
-  luparm(15) = luparm(15) + 1;
-  luparm(16) = nrank;
-  luparm(23) = lenL;
-  luparm(24) = lenU;
-  luparm(25) = lrow;
+  (void)w;
+  luparm[9] = inform;
+  luparm[14] = luparm[14] + 1;
+  luparm[15] = nrank;
+  luparm[22] = lenL;
+  luparm[23] = lenU;
+  luparm[24] = lrow;
 }
 
 }  // namespace lusol

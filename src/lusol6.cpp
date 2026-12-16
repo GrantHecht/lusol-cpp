@@ -11,7 +11,6 @@
 
 namespace lusol {
 
-using detail::F1;
 using detail::kOne;
 using detail::kZero;
 using std::abs;
@@ -39,38 +38,38 @@ using std::min;
 //
 // inform = 0 if the solve was performed, = 1 if the system was found to
 // be incompatible (resid > 0 in lu6U or lu6Ut).
-void lu6sol(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w_,
-            Index lena, Index* __restrict luparm_, double* __restrict parmlu_,
-            const double* __restrict a_, const Index* __restrict indc_,
-            const Index* __restrict indr_, const Index* __restrict p_,
-            const Index* __restrict q_, const Index* __restrict lenc_,
-            const Index* __restrict lenr_, const Index* __restrict locc_,
-            const Index* __restrict locr_, Index& inform) {
-  detail::check_lu6sol_args(mode, m, n, v_, w_, lena, luparm_, parmlu_, a_, indc_, indr_, p_,
-                            q_, lenc_, lenr_, locc_, locr_);
-  (void)locc_;
+void lu6sol(Index mode, Index m, Index n, double* __restrict v, double* __restrict w,
+            Index lena, Index* __restrict luparm, double* __restrict parmlu,
+            const double* __restrict a, const Index* __restrict indc,
+            const Index* __restrict indr, const Index* __restrict p,
+            const Index* __restrict q, const Index* __restrict lenc,
+            const Index* __restrict lenr, const Index* __restrict locc,
+            const Index* __restrict locr, Index& inform) {
+  detail::check_lu6sol_args(mode, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p,
+                            q, lenc, lenr, locc, locr);
+  (void)locc;
   if (mode == 1) {  // Solve  L v(new) = v.
-    detail::lu6L(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
+    detail::lu6L(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   } else if (mode == 2) {  // Solve  L'v(new) = v.
-    detail::lu6Lt(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
+    detail::lu6Lt(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   } else if (mode == 3) {  // Solve  U w = v.
-    detail::lu6U(inform, m, n, v_, w_, lena, luparm_, parmlu_, a_, indr_, p_, q_, lenr_, locr_);
+    detail::lu6U(inform, m, n, v, w, lena, luparm, parmlu, a, indr, p, q, lenr, locr);
   } else if (mode == 4) {  // Solve  U'v = w.
-    detail::lu6Ut(inform, m, n, v_, w_, lena, luparm_, parmlu_, a_, indr_, p_, q_, lenr_,
-                  locr_);
+    detail::lu6Ut(inform, m, n, v, w, lena, luparm, parmlu, a, indr, p, q, lenr,
+                  locr);
   } else if (mode == 5) {  // Solve  A w      = v
-    detail::lu6L(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
-    detail::lu6U(inform, m, n, v_, w_, lena, luparm_, parmlu_, a_, indr_, p_, q_, lenr_, locr_);
+    detail::lu6L(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
+    detail::lu6U(inform, m, n, v, w, lena, luparm, parmlu, a, indr, p, q, lenr, locr);
   } else if (mode == 6) {  // Solve  A'v = w
-    detail::lu6Ut(inform, m, n, v_, w_, lena, luparm_, parmlu_, a_, indr_, p_, q_, lenr_,
-                  locr_);
-    detail::lu6Lt(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
+    detail::lu6Ut(inform, m, n, v, w, lena, luparm, parmlu, a, indr, p, q, lenr,
+                  locr);
+    detail::lu6Lt(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   } else if (mode == 7) {  // Solve  LDv(bar) = v
-    detail::lu6LD(inform, 1, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_, locr_);
-    detail::lu6Lt(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
+    detail::lu6LD(inform, 1, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc, locr);
+    detail::lu6Lt(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   } else if (mode == 8) {  // Solve  L|D|v(bar) = v
-    detail::lu6LD(inform, 2, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_, locr_);
-    detail::lu6Lt(inform, m, n, v_, lena, luparm_, parmlu_, a_, indc_, indr_, lenc_);
+    detail::lu6LD(inform, 2, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc, locr);
+    detail::lu6Lt(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   }
 }
 
@@ -81,44 +80,37 @@ namespace detail {
 //
 // 15 Dec 2002: First version derived from lu6sol.
 // 15 Dec 2002: Current version.
-void lu6L(Index& inform, Index m, Index n, double* __restrict v_, Index lena,
-          Index* __restrict luparm_, double* __restrict parmlu_, const double* __restrict a_,
-          const Index* __restrict indc_, const Index* __restrict indr_,
-          const Index* __restrict lenc_) {
+void lu6L(Index& inform, Index m, Index n, double* __restrict v, Index lena,
+          Index* __restrict luparm, double* __restrict parmlu, const double* __restrict a,
+          const Index* __restrict indc, const Index* __restrict indr,
+          const Index* __restrict lenc) {
   (void)m;
   (void)n;
-  F1 v{v_};
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indc{indc_};
-  F1 indr{indr_};
-  F1 lenc{lenc_};
 
   Index i = 0, ipiv = 0, j = 0, k = 0, l = 0, l1 = 0, len = 0, lenL = 0, lenL0 = 0;
   Index numL = 0, numL0 = 0;
   double small = 0, vpiv = 0;
 
-  numL0 = luparm(20);
-  lenL0 = luparm(21);
-  lenL = luparm(23);
-  small = parmlu(3);
+  numL0 = luparm[19];
+  lenL0 = luparm[20];
+  lenL = luparm[22];
+  small = parmlu[2];
   inform = 0;
   l1 = lena + 1;
 
   for (k = 1; k <= numL0; ++k) {
-    len = lenc(k);
+    len = lenc[k - 1];
     l = l1;
     l1 = l1 - len;
-    ipiv = indr(l1);
-    vpiv = v(ipiv);
+    ipiv = indr[l1 - 1];
+    vpiv = v[ipiv - 1];
 
     if (abs(vpiv) > small) {
       // ***** This loop could be coded specially.
       for (Index ldummy = 1; ldummy <= len; ++ldummy) {
         l = l - 1;
-        j = indc(l);
-        v(j) = v(j) + a(l) * vpiv;
+        j = indc[l - 1];
+        v[j - 1] = v[j - 1] + a[l - 1] * vpiv;
       }
     }
   }
@@ -129,15 +121,15 @@ void lu6L(Index& inform, Index m, Index n, double* __restrict v_, Index lena,
   // ***** This loop could be coded specially.
   for (Index ldummy = 1; ldummy <= numL; ++ldummy) {
     l = l - 1;
-    i = indr(l);
-    if (abs(v(i)) > small) {
-      j = indc(l);
-      v(j) = v(j) + a(l) * v(i);
+    i = indr[l - 1];
+    if (abs(v[i - 1]) > small) {
+      j = indc[l - 1];
+      v[j - 1] = v[j - 1] + a[l - 1] * v[i - 1];
     }
   }
 
   // Exit.
-  luparm(10) = inform;
+  luparm[9] = inform;
 }
 
 // Port of lusol.f90: lu6Lt.
@@ -145,59 +137,52 @@ void lu6L(Index& inform, Index m, Index n, double* __restrict v_, Index lena,
 //
 // 15 Dec 2002: First version derived from lu6sol.
 // 15 Dec 2002: Current version.
-void lu6Lt(Index& inform, Index m, Index n, double* __restrict v_, Index lena,
-           Index* __restrict luparm_, double* __restrict parmlu_, const double* __restrict a_,
-           const Index* __restrict indc_, const Index* __restrict indr_,
-           const Index* __restrict lenc_) {
+void lu6Lt(Index& inform, Index m, Index n, double* __restrict v, Index lena,
+           Index* __restrict luparm, double* __restrict parmlu, const double* __restrict a,
+           const Index* __restrict indc, const Index* __restrict indr,
+           const Index* __restrict lenc) {
   (void)m;
   (void)n;
-  F1 v{v_};
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indc{indc_};
-  F1 indr{indr_};
-  F1 lenc{lenc_};
 
   Index i = 0, ipiv = 0, j = 0, k = 0, l = 0, l1 = 0, l2 = 0, len = 0, lenL = 0, lenL0 = 0;
   Index numL0 = 0;
   double small = 0, sum = 0;
 
-  numL0 = luparm(20);
-  lenL0 = luparm(21);
-  lenL = luparm(23);
-  small = parmlu(3);
+  numL0 = luparm[19];
+  lenL0 = luparm[20];
+  lenL = luparm[22];
+  small = parmlu[2];
   inform = 0;
   l1 = lena - lenL + 1;
   l2 = lena - lenL0;
 
   // ***** This loop could be coded specially.
   for (l = l1; l <= l2; ++l) {
-    j = indc(l);
-    if (abs(v(j)) > small) {
-      i = indr(l);
-      v(i) = v(i) + a(l) * v(j);
+    j = indc[l - 1];
+    if (abs(v[j - 1]) > small) {
+      i = indr[l - 1];
+      v[i - 1] = v[i - 1] + a[l - 1] * v[j - 1];
     }
   }
 
   for (k = numL0; k >= 1; --k) {
-    len = lenc(k);
+    len = lenc[k - 1];
     sum = kZero;
     l1 = l2 + 1;
     l2 = l2 + len;
 
     // ***** This loop could be coded specially.
     for (l = l1; l <= l2; ++l) {
-      j = indc(l);
-      sum = sum + a(l) * v(j);
+      j = indc[l - 1];
+      sum = sum + a[l - 1] * v[j - 1];
     }
 
-    ipiv = indr(l1);
-    v(ipiv) = v(ipiv) + sum;
+    ipiv = indr[l1 - 1];
+    v[ipiv - 1] = v[ipiv - 1] + sum;
   }
 
   // Exit.
-  luparm(10) = inform;
+  luparm[9] = inform;
 }
 
 // Port of lusol.f90: lu6U.
@@ -205,76 +190,66 @@ void lu6Lt(Index& inform, Index m, Index n, double* __restrict v_, Index lena,
 //
 // 15 Dec 2002: First version derived from lu6sol.
 // 15 Dec 2002: Current version.
-void lu6U(Index& inform, Index m, Index n, double* __restrict v_, double* __restrict w_,
-          Index lena, Index* __restrict luparm_, double* __restrict parmlu_,
-          const double* __restrict a_, const Index* __restrict indr_,
-          const Index* __restrict p_, const Index* __restrict q_,
-          const Index* __restrict lenr_, const Index* __restrict locr_) {
+void lu6U(Index& inform, Index m, Index n, double* __restrict v, double* __restrict w,
+          Index lena, Index* __restrict luparm, double* __restrict parmlu,
+          const double* __restrict a, const Index* __restrict indr,
+          const Index* __restrict p, const Index* __restrict q,
+          const Index* __restrict lenr, const Index* __restrict locr) {
   (void)lena;
-  F1 v{v_};
-  F1 w{w_};
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indr{indr_};
-  F1 p{p_};
-  F1 q{q_};
-  F1 lenr{lenr_};
-  F1 locr{locr_};
 
   Index i = 0, j = 0, k = 0, klast = 0, l = 0, l1 = 0, l2 = 0, l3 = 0, nrank = 0;
   Index nrank1 = 0;
   double resid = 0, small = 0, t = 0;
 
-  nrank = luparm(16);
-  small = parmlu(3);
+  nrank = luparm[15];
+  small = parmlu[2];
   inform = 0;
   nrank1 = nrank + 1;
   resid = kZero;
 
   // Find the first nonzero in v(1:nrank), counting backwards.
   for (klast = nrank; klast >= 1; --klast) {
-    i = p(klast);
-    if (abs(v(i)) > small) break;
+    i = p[klast - 1];
+    if (abs(v[i - 1]) > small) break;
   }
 
   for (k = klast + 1; k <= n; ++k) {
-    j = q(k);
-    w(j) = kZero;
+    j = q[k - 1];
+    w[j - 1] = kZero;
   }
 
   // Do the back-substitution, using rows 1:klast of U.
   for (k = klast; k >= 1; --k) {
-    i = p(k);
-    t = v(i);
-    l1 = locr(i);
+    i = p[k - 1];
+    t = v[i - 1];
+    l1 = locr[i - 1];
     l2 = l1 + 1;
-    l3 = l1 + lenr(i) - 1;
+    l3 = l1 + lenr[i - 1] - 1;
 
     // ***** This loop could be coded specially.
     for (l = l2; l <= l3; ++l) {
-      j = indr(l);
-      t = t - a(l) * w(j);
+      j = indr[l - 1];
+      t = t - a[l - 1] * w[j - 1];
     }
 
-    j = q(k);
+    j = q[k - 1];
     if (abs(t) <= small) {
-      w(j) = kZero;
+      w[j - 1] = kZero;
     } else {
-      w(j) = t / a(l1);
+      w[j - 1] = t / a[l1 - 1];
     }
   }
 
   // Compute residual for overdetermined systems.
   for (k = nrank1; k <= m; ++k) {
-    i = p(k);
-    resid = resid + abs(v(i));
+    i = p[k - 1];
+    resid = resid + abs(v[i - 1]);
   }
 
   // Exit.
   if (resid > kZero) inform = 1;
-  luparm(10) = inform;
-  parmlu(20) = resid;
+  luparm[9] = inform;
+  parmlu[19] = resid;
 }
 
 // Port of lusol.f90: lu6Ut.
@@ -282,71 +257,61 @@ void lu6U(Index& inform, Index m, Index n, double* __restrict v_, double* __rest
 //
 // 15 Dec 2002: First version derived from lu6sol.
 // 15 Dec 2002: Current version.
-void lu6Ut(Index& inform, Index m, Index n, double* __restrict v_, double* __restrict w_,
-           Index lena, Index* __restrict luparm_, double* __restrict parmlu_,
-           const double* __restrict a_, const Index* __restrict indr_,
-           const Index* __restrict p_, const Index* __restrict q_,
-           const Index* __restrict lenr_, const Index* __restrict locr_) {
+void lu6Ut(Index& inform, Index m, Index n, double* __restrict v, double* __restrict w,
+           Index lena, Index* __restrict luparm, double* __restrict parmlu,
+           const double* __restrict a, const Index* __restrict indr,
+           const Index* __restrict p, const Index* __restrict q,
+           const Index* __restrict lenr, const Index* __restrict locr) {
   (void)lena;
-  F1 v{v_};
-  F1 w{w_};
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indr{indr_};
-  F1 p{p_};
-  F1 q{q_};
-  F1 lenr{lenr_};
-  F1 locr{locr_};
 
   Index i = 0, j = 0, k = 0, l = 0, l1 = 0, l2 = 0, nrank = 0, nrank1 = 0;
   double resid = 0, small = 0, t = 0;
 
-  nrank = luparm(16);
-  small = parmlu(3);
+  nrank = luparm[15];
+  small = parmlu[2];
   inform = 0;
   nrank1 = nrank + 1;
   resid = kZero;
 
   for (k = nrank1; k <= m; ++k) {
-    i = p(k);
-    v(i) = kZero;
+    i = p[k - 1];
+    v[i - 1] = kZero;
   }
 
   // Do the forward-substitution, skipping columns of U(transpose)
   // when the associated element of w(*) is negligible.
   for (k = 1; k <= nrank; ++k) {
-    i = p(k);
-    j = q(k);
-    t = w(j);
+    i = p[k - 1];
+    j = q[k - 1];
+    t = w[j - 1];
     if (abs(t) <= small) {
-      v(i) = kZero;
+      v[i - 1] = kZero;
       continue;
     }
 
-    l1 = locr(i);
-    t = t / a(l1);
-    v(i) = t;
-    l2 = l1 + lenr(i) - 1;
+    l1 = locr[i - 1];
+    t = t / a[l1 - 1];
+    v[i - 1] = t;
+    l2 = l1 + lenr[i - 1] - 1;
     l1 = l1 + 1;
 
     // ***** This loop could be coded specially.
     for (l = l1; l <= l2; ++l) {
-      j = indr(l);
-      w(j) = w(j) - t * a(l);
+      j = indr[l - 1];
+      w[j - 1] = w[j - 1] - t * a[l - 1];
     }
   }
 
   // Compute residual for overdetermined systems.
   for (k = nrank1; k <= n; ++k) {
-    j = q(k);
-    resid = resid + abs(w(j));
+    j = q[k - 1];
+    resid = resid + abs(w[j - 1]);
   }
 
   // Exit.
   if (resid > kZero) inform = 1;
-  luparm(10) = inform;
-  parmlu(20) = resid;
+  luparm[9] = inform;
+  parmlu[19] = resid;
 }
 
 // Port of lusol.f90: lu6LD.
@@ -361,26 +326,18 @@ void lu6Ut(Index& inform, Index m, Index n, double* __restrict v_, double* __res
 //
 // 15 Dec 2002: First version derived from lu6sol.
 // 15 Dec 2002: Current version.
-void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v_, Index lena,
-           Index* __restrict luparm_, double* __restrict parmlu_, const double* __restrict a_,
-           const Index* __restrict indc_, const Index* __restrict indr_,
-           const Index* __restrict lenc_, const Index* __restrict locr_) {
+void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v, Index lena,
+           Index* __restrict luparm, double* __restrict parmlu, const double* __restrict a,
+           const Index* __restrict indc, const Index* __restrict indr,
+           const Index* __restrict lenc, const Index* __restrict locr) {
   (void)m;
   (void)n;
-  F1 v{v_};
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indc{indc_};
-  F1 indr{indr_};
-  F1 lenc{lenc_};
-  F1 locr{locr_};
 
   Index ipiv = 0, j = 0, k = 0, l = 0, l1 = 0, len = 0, numL0 = 0;
   double diag = 0, small = 0, vpiv = 0;
 
-  numL0 = luparm(20);
-  small = parmlu(3);
+  numL0 = luparm[19];
+  small = parmlu[2];
   inform = 0;
 
   // Solve L D v(new) = v  or  L|D|v(new) = v, depending on mode.
@@ -390,25 +347,25 @@ void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v_, I
   l1 = lena + 1;
 
   for (k = 1; k <= numL0; ++k) {
-    len = lenc(k);
+    len = lenc[k - 1];
     l = l1;
     l1 = l1 - len;
-    ipiv = indr(l1);
-    vpiv = v(ipiv);
+    ipiv = indr[l1 - 1];
+    vpiv = v[ipiv - 1];
 
     if (abs(vpiv) > small) {
       // ***** This loop could be coded specially.
       for (Index ldummy = 1; ldummy <= len; ++ldummy) {
         l = l - 1;
-        j = indc(l);
-        v(j) = v(j) + a(l) * vpiv;
+        j = indc[l - 1];
+        v[j - 1] = v[j - 1] + a[l - 1] * vpiv;
       }
 
       // Find diag = U(ipiv,ipiv) and divide by diag or |diag|.
-      l = locr(ipiv);
-      diag = a(l);
+      l = locr[ipiv - 1];
+      diag = a[l - 1];
       if (mode == 2) diag = abs(diag);
-      v(ipiv) = vpiv / diag;
+      v[ipiv - 1] = vpiv / diag;
     }
   }
 }
@@ -432,38 +389,29 @@ void lu6LD(Index& inform, Index mode, Index m, Index n, double* __restrict v_, I
 // w(j) is changed to - w(j).
 //
 // 12 Dec 2015: nslack ensures slacks are kept with w(j) > 0.
-void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w_, Index lena,
-            Index* __restrict luparm_, double* __restrict parmlu_,
-            const double* __restrict a_, const Index* __restrict indc_,
-            const Index* __restrict indr_, const Index* __restrict p_,
-            const Index* __restrict q_, const Index* __restrict lenc_,
-            const Index* __restrict lenr_, const Index* __restrict locc_,
-            const Index* __restrict locr_, Index& inform) {
+void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, Index lena,
+            Index* __restrict luparm, double* __restrict parmlu,
+            const double* __restrict a, const Index* __restrict indc,
+            const Index* __restrict indr, const Index* __restrict p,
+            const Index* __restrict q, const Index* __restrict lenc,
+            const Index* __restrict lenr, const Index* __restrict locc,
+            const Index* __restrict locr, Index& inform) {
   (void)m;
-  (void)indc_;
-  (void)lenc_;
-  (void)locc_;
-  F1 w{w_};
-  F1 luparm{luparm_};
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indr{indr_};
-  F1 p{p_};
-  F1 q{q_};
-  F1 lenr{lenr_};
-  F1 locr{locr_};
+  (void)indc;
+  (void)lenc;
+  (void)locc;
 
   bool keepLU = false, TRP = false;
   Index i = 0, j = 0, jsing = 0, jumin = 0, k = 0, l = 0, l1 = 0, l2 = 0, ldiagU = 0;
   Index lenL = 0, nrank = 0, nsing = 0;
   double aij = 0, diag = 0, DUmax = 0, DUmin = 0, Lmax = 0, Umax = 0, Utol1 = 0, Utol2 = 0;
 
-  TRP = luparm(6) == 1;  // Threshold Rook Pivoting
-  keepLU = luparm(8) != 0;
-  nrank = luparm(16);
-  lenL = luparm(23);
-  Utol1 = parmlu(4);
-  Utol2 = parmlu(5);
+  TRP = luparm[5] == 1;  // Threshold Rook Pivoting
+  keepLU = luparm[7] != 0;
+  nrank = luparm[15];
+  lenL = luparm[22];
+  Utol1 = parmlu[3];
+  Utol2 = parmlu[4];
 
   inform = 0;
   Lmax = kZero;
@@ -480,36 +428,36 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w_, I
     // Find  Lmax.
     // --------------------------------------------------------------
     for (l = lena + 1 - lenL; l <= lena; ++l) {
-      Lmax = max(Lmax, abs(a(l)));
+      Lmax = max(Lmax, abs(a[l - 1]));
     }
 
     // --------------------------------------------------------------
     // Find Umax and set w(j) = maximum element in j-th column of U.
     // --------------------------------------------------------------
     for (k = nslack + 1; k <= nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
-      i = p(k);
-      l1 = locr(i);
-      l2 = l1 + lenr(i) - 1;
+      i = p[k - 1];
+      l1 = locr[i - 1];
+      l2 = l1 + lenr[i - 1] - 1;
 
       for (l = l1; l <= l2; ++l) {
-        j = indr(l);
-        aij = abs(a(l));
-        w(j) = max(w(j), aij);
+        j = indr[l - 1];
+        aij = abs(a[l - 1]);
+        w[j - 1] = max(w[j - 1], aij);
         Umax = max(Umax, aij);
       }
     }
 
-    parmlu(11) = Lmax;
-    parmlu(12) = Umax;
+    parmlu[10] = Lmax;
+    parmlu[11] = Umax;
 
     // --------------------------------------------------------------
     // Find DUmax and DUmin, the extreme diagonals of U.
     // --------------------------------------------------------------
     for (k = nslack + 1; k <= nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q(k);
-      i = p(k);
-      l1 = locr(i);
-      diag = abs(a(l1));
+      j = q[k - 1];
+      i = p[k - 1];
+      l1 = locr[i - 1];
+      diag = abs(a[l1 - 1]);
       DUmax = max(DUmax, diag);
       if (DUmin > diag) {
         DUmin = diag;
@@ -525,9 +473,9 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w_, I
     ldiagU = lena - n;
 
     for (k = nslack + 1; k <= nrank; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q(k);
-      diag = abs(a(ldiagU + j));  // are in natural order
-      w(j) = diag;
+      j = q[k - 1];
+      diag = abs(a[ldiagU + j - 1]);  // are in natural order
+      w[j - 1] = diag;
       DUmax = max(DUmax, diag);
       if (DUmin > diag) {
         DUmin = diag;
@@ -556,29 +504,29 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w_, I
 
   if (keepLU) {
     for (k = nslack + 1; k <= n; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q(k);
+      j = q[k - 1];
       if (k > nrank) {
         diag = kZero;
       } else {
-        i = p(k);
-        l1 = locr(i);
-        diag = abs(a(l1));
+        i = p[k - 1];
+        l1 = locr[i - 1];
+        diag = abs(a[l1 - 1]);
       }
 
-      if (diag <= Utol1 || diag <= Utol2 * w(j)) {
+      if (diag <= Utol1 || diag <= Utol2 * w[j - 1]) {
         nsing = nsing + 1;
         jsing = j;
-        w(j) = -w(j);
+        w[j - 1] = -w[j - 1];
       }
     }
   } else {  // keepLU = 0
     for (k = nslack + 1; k <= n; ++k) {  // 12 Dec 2015: Allow for nslack.
-      j = q(k);
-      diag = w(j);
+      j = q[k - 1];
+      diag = w[j - 1];
       if (diag <= Utol1) {
         nsing = nsing + 1;
         jsing = j;
-        w(j) = -w(j);
+        w[j - 1] = -w[j - 1];
       }
     }
   }
@@ -587,18 +535,18 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w_, I
   // Set output parameters.
   // -----------------------------------------------------------------
   if (jumin == 0) DUmin = kZero;
-  luparm(11) = nsing;
-  luparm(12) = jsing;
-  luparm(19) = jumin;
-  parmlu(13) = DUmax;
-  parmlu(14) = DUmin;
+  luparm[10] = nsing;
+  luparm[11] = jsing;
+  luparm[18] = jumin;
+  parmlu[12] = DUmax;
+  parmlu[13] = DUmin;
 
   if (nsing > 0) {  // The matrix has been judged singular.
     inform = 1;
   }
 
   // Exit.
-  luparm(10) = inform;
+  luparm[9] = inform;
 }
 
 }  // namespace detail

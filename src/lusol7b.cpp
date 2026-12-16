@@ -33,21 +33,14 @@ using std::abs;
 // -- Feb 1985: Last  F66 version.
 // 10 May 1988: First F77 version.
 void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index marker,
-            double wmult, Index lena, Index* __restrict luparm_, double* __restrict parmlu_,
-            Index& lenU, Index& lrow, double* __restrict a_, Index* __restrict indc_,
-            Index* __restrict indr_, Index* __restrict lenr_, const Index* __restrict locc_,
-            Index* __restrict locr_) {
+            double wmult, Index lena, Index* __restrict luparm, double* __restrict parmlu,
+            Index& lenU, Index& lrow, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict lenr, const Index* __restrict locc,
+            Index* __restrict locr) {
   (void)m;
   (void)n;
   (void)lena;
-  (void)luparm_;
-  F1 parmlu{parmlu_};
-  F1 a{a_};
-  F1 indc{indc_};
-  F1 indr{indr_};
-  F1 lenr{lenr_};
-  F1 locc{locc_};
-  F1 locr{locr_};
+  (void)luparm;
 
   bool atend = false;
   Index jv = 0, l = 0, l1 = 0, l2 = 0, last = 0, lenv = 0, lv = 0, lv1 = 0, lv2 = 0, lw = 0;
@@ -55,10 +48,10 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
   double small = 0;
 
   if (lenw == 0) return;
-  small = parmlu(3);
-  lenv = lenr(iv);
-  if (lenv == 0) locr(iv) = lrow + 1;
-  lv1 = locr(iv);
+  small = parmlu[2];
+  lenv = lenr[iv - 1];
+  if (lenv == 0) locr[iv - 1] = lrow + 1;
+  lv1 = locr[iv - 1];
   lv2 = lv1 + lenv - 1;
   last = lv2;
   lenU = lenU - lenv;
@@ -67,7 +60,7 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
   // last+1.. for indr > 0 only, which can run beyond lrow when the file
   // ends in free slots, e.g. those lu1rec leaves for empty rows.)
   if (lenv > 0) {
-    while (lrow > lv2 && indr(lrow) == 0) lrow = lrow - 1;
+    while (lrow > lv2 && indr[lrow - 1] == 0) lrow = lrow - 1;
   }
   atend = last == lrow;
 
@@ -83,17 +76,17 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
   nw = 0;
 
   for (lv = lv2; lv >= lv1; --lv) {
-    jv = indr(lv);
-    lw = locc(jv);
+    jv = indr[lv - 1];
+    lw = locc[jv - 1];
     if (lw > 0) {
       nw = nw + 1;
-      indc(lw) = marker;
-      a(lv) = a(lv) + wmult * a(lw);
-      if (abs(a(lv)) <= small) {
+      indc[lw - 1] = marker;
+      a[lv - 1] = a[lv - 1] + wmult * a[lw - 1];
+      if (abs(a[lv - 1]) <= small) {
         // Delete small element by moving the last element of  v.
-        a(lv) = a(last);
-        indr(lv) = indr(last);
-        indr(last) = 0;
+        a[lv - 1] = a[last - 1];
+        indr[lv - 1] = indr[last - 1];
+        indr[last - 1] = 0;
         last = last - 1;
       }
     }
@@ -110,7 +103,7 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
   l2 = last + (lenw - nw);
 
   for (l = l1; l <= l2; ++l) {
-    if (indr(l) > 0) goto L400;
+    if (indr[l - 1] > 0) goto L400;
   }
   goto L420;
 
@@ -124,13 +117,13 @@ L400:
   lenv = last - lv1 + 1;
   lv1 = lrow + 1;
   last = lrow + lenv;
-  locr(iv) = lv1;
+  locr[iv - 1] = lv1;
 
   for (l = l1; l <= l2; ++l) {
     lrow = lrow + 1;
-    a(lrow) = a(l);
-    indr(lrow) = indr(l);
-    indr(l) = 0;
+    a[lrow - 1] = a[l - 1];
+    indr[lrow - 1] = indr[l - 1];
+    indr[l - 1] = 0;
   }
 
   // ------------------------------------------------------------------
@@ -139,10 +132,10 @@ L400:
   // ------------------------------------------------------------------
 L420:
   for (lw = lw1; lw <= lw2; ++lw) {
-    if (indc(lw) != marker) {
+    if (indc[lw - 1] != marker) {
       last = last + 1;
-      a(last) = wmult * a(lw);
-      indr(last) = indr(lw);
+      a[last - 1] = wmult * a[lw - 1];
+      indr[last - 1] = indr[lw - 1];
     }
   }
 
@@ -151,7 +144,7 @@ L420:
   // ------------------------------------------------------------------
 L500:
   lenv = last - lv1 + 1;
-  lenr(iv) = lenv;
+  lenr[iv - 1] = lenv;
   lenU = lenU + lenv;
   if (atend) lrow = last;
 }
@@ -181,22 +174,12 @@ L500:
 //
 // -- Feb 1985: First version.
 // 10 May 1988: First F77 version.
-void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c_,
-            Index lena, Index* __restrict luparm_, double* __restrict parmlu_, Index& lenL,
-            Index& lenU, Index& lrow, double* __restrict a_, Index* __restrict indc_,
-            Index* __restrict indr_, Index* __restrict p_, const Index* __restrict q_,
-            Index* __restrict lenr_, Index* __restrict locc_, Index* __restrict locr_,
+void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c,
+            Index lena, Index* __restrict luparm, double* __restrict parmlu, Index& lenL,
+            Index& lenU, Index& lrow, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict ip, const Index* __restrict iq,
+            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
             Index& inform) {
-  F1 parmlu{parmlu_};
-  F1 c{c_};
-  F1 a{a_};
-  F1 indc{indc_};
-  F1 indr{indr_};
-  F1 ip{p_};
-  F1 iq{q_};
-  F1 lenr{lenr_};
-  F1 locc{locc_};
-  F1 locr{locr_};
 
   bool cmprss = false, first = false, swap = false;
   Index i = 0, ilast = 0, iv = 0, iw = 0, jdiag = 0, jw = 0, k = 0, l = 0, lenv = 0;
@@ -204,12 +187,12 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
   Index nfree = 0;
   double cv = 0, cw = 0, diag = 0, lmax = 0, small = 0, w = 0, wmult = 0;
 
-  lmax = parmlu(2);
-  small = parmlu(3);
+  lmax = parmlu[1];
+  small = parmlu[2];
   lfree = lena - lenL;
-  iw = ip(klast);
-  cw = c(iw);
-  lenw = lenr(iw);
+  iw = ip[klast - 1];
+  cw = c[iw - 1];
+  lenw = lenr[iw - 1];
 
   // ==================================================================
   // Eliminate the nonzeros of  c  backwards.
@@ -217,8 +200,8 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
   first = true;
 
   for (k = klast - 1; k >= kfirst + 1; --k) {
-    iv = ip(k);
-    cv = c(iv);
+    iv = ip[k - 1];
+    cv = c[iv - 1];
     if (abs(cv) <= small) goto L500;
 
     // cv  has to be eliminated.
@@ -237,7 +220,7 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     // lusol7b.f calls lu1rec with the old 9-argument list (no ilast);
     // the call is made here with the current lu1rec argument list and
     // ilast is discarded.
-    lu1rec(m, true, luparm_, lrow, ilast, lena, a_, indr_, lenr_, locr_);
+    lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     cmprss = true;
     nfree = lfree - lrow;
     if (nfree < minfre) goto L970;
@@ -249,7 +232,7 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
   L200:
     if (lmax * abs(cv) < abs(cw)) goto L210;
     if (lmax * abs(cw) < abs(cv)) goto L220;
-    if (lenr(iv) < lenw) goto L220;
+    if (lenr[iv - 1] < lenw) goto L220;
 
   L210:
     if (first || cmprss) goto L250;
@@ -266,19 +249,19 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     w = cv;
     cv = cw;
     cw = w;
-    ip(k) = iv;
-    ip(klast) = iw;
+    ip[k - 1] = iv;
+    ip[klast - 1] = iw;
     if (first || lenw == 0) goto L250;
 
     // Cancel the markers on the old row  iw (now iv). A compression
     // above has moved it: lusol7b.f uses the stale lw1..lw2 here.
     if (cmprss) {
-      lw1 = locr(iv);
+      lw1 = locr[iv - 1];
       lw2 = lw1 + lenw - 1;
     }
     for (l = lw1; l <= lw2; ++l) {
-      jw = indr(l);
-      locc(jw) = 0;
+      jw = indr[l - 1];
+      locc[jw - 1] = 0;
     }
 
     // ---------------------------------------------------------------
@@ -286,15 +269,15 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     // This happens if  first,  cmprss,  or  swap.
     // ---------------------------------------------------------------
   L250:
-    lenw = lenr(iw);
+    lenw = lenr[iw - 1];
     if (lenw == 0) goto L300;
-    lw1 = locr(iw);
+    lw1 = locr[iw - 1];
     lw2 = lw1 + lenw - 1;
 
     for (lw = lw1; lw <= lw2; ++lw) {
-      jw = indr(lw);
-      locc(jw) = lw;
-      indc(lw) = 0;
+      jw = indr[lw - 1];
+      locc[jw - 1] = lw;
+      indc[lw - 1] = 0;
     }
 
     // ---------------------------------------------------------------
@@ -303,9 +286,9 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
   L300:
     first = false;
     wmult = -cv / cw;
-    a(lfree) = wmult;
-    indr(lfree) = iw;
-    indc(lfree) = iv;
+    a[lfree - 1] = wmult;
+    indr[lfree - 1] = iw;
+    indc[lfree - 1] = iv;
     lenL = lenL + 1;
     lfree = lfree - 1;
 
@@ -313,32 +296,32 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     // Set  v  =  v  +  wmult * w.
     // ---------------------------------------------------------------
     if (lenw > 0) {
-      lu7asv(m, n, iv, lenw, lw1, lw2, k, wmult, lena, luparm_, parmlu_, lenU, lrow, a_, indc_,
-             indr_, lenr_, locc_, locr_);
+      lu7asv(m, n, iv, lenw, lw1, lw2, k, wmult, lena, luparm, parmlu, lenU, lrow, a, indc,
+             indr, lenr, locc, locr);
     }
 
     // ---------------------------------------------------------------
     // If there was a swap, make sure the diagonal of  v  is first.
     // ---------------------------------------------------------------
     if (!swap) goto L500;
-    lenv = lenr(iv);
+    lenv = lenr[iv - 1];
     if (lenv == 0) goto L500;
     if (k > n) goto L500;
-    jdiag = iq(k);
-    lv1 = locr(iv);
+    jdiag = iq[k - 1];
+    lv1 = locr[iv - 1];
     lv2 = lv1 + lenv - 1;
 
     for (l = lv1; l <= lv2; ++l) {
-      if (indr(l) == jdiag) goto L470;
+      if (indr[l - 1] == jdiag) goto L470;
     }
     goto L500;
 
   L470:
-    indr(l) = indr(lv1);
-    indr(lv1) = jdiag;
-    diag = a(l);
-    a(l) = a(lv1);
-    a(lv1) = diag;
+    indr[l - 1] = indr[lv1 - 1];
+    indr[lv1 - 1] = jdiag;
+    diag = a[l - 1];
+    a[l - 1] = a[lv1 - 1];
+    a[lv1 - 1] = diag;
   L500:;
   }
 
@@ -349,8 +332,8 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
   // Cancel the markers on  w,  unless they were never set.
   if (first || lenw == 0) goto L900;
   for (lw = lw1; lw <= lw2; ++lw) {
-    jw = indr(lw);
-    locc(jw) = 0;
+    jw = indr[lw - 1];
+    locc[jw - 1] = 0;
   }
 
   // Successful update.
