@@ -79,9 +79,9 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   correct factors either way. `diag` is local to `lu8mod`, so the value of
   `zero` has no effect. Reported upstream:
   [#12](https://github.com/nwh/lusol/issues/12), [#13](https://github.com/nwh/lusol/issues/13).
-* **`lu8mod`, `lu8adr`, `lu8dlc`: `lu1rec` argument list** (`lusol8b.f`
-  calls `lu1rec` with the old nine-argument list, without `ilast`). The port
-  passes `ilast`. Reported upstream: [#11](https://github.com/nwh/lusol/issues/11).
+* **`lu8mod`, `lu8adr`, `lu7bak`: `lu1rec` argument list** (`lusol8b.f:142`,
+  `643`, `681`, `703` and `lusol7b.f:217` call `lu1rec` with the old
+  nine-argument list, without `ilast`). The port passes `ilast`. Reported upstream: [#11](https://github.com/nwh/lusol/issues/11).
 * **`lu1fac`: rows beyond the rank** (`lusol.f90:682`). After a
   rank-deficient factorization, rows in pivotal positions `nrank+1..m` can keep
   a negative `lenr` (pivot rows of the dense phase, also counted in `lenU`) or a
