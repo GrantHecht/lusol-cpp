@@ -526,14 +526,13 @@ void lu8mod(Index mode, Index m, Index n, double beta, double* __restrict v_,
   // ------------------------------------------------------------------
 L120:
   if (nrank < m) {
-    nrank = nrank + 1;
     jelm = 0;
 
     detail::lu7elm(m, n, jelm, v_, lena, luparm_, parmlu_, lenl, lenu, lrow, nrank, a_, indc_,
                    indr_, p_, q_, lenr_, locc_, locr_, inform, diag);
     if (inform == 7) goto L970;
 
-    if (inform == 0) nrank = nrank - 1;
+    if (inform == 1) nrank = nrank + 1;
   }
 
   // ------------------------------------------------------------------

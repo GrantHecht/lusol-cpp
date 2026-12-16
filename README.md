@@ -91,6 +91,15 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   and does not reproduce `A`. The port uses
   `ltopl = lm - lenL - lenU` (`lm = lena2 + 1`). Reported upstream:
   [#8](https://github.com/nwh/lusol/issues/8).
+* **`lu8mod` on a rank-deficient `U`** (`lusol8b.f:592-602`). `lu8mod`
+  raises `nrank` before calling `lu7elm` and lowers it again if `lu7elm`
+  finds nothing, so `lu7elm` eliminates into position `nrank+2` and never
+  looks at position `nrank+1`: the update is applied incompletely and `L*U`
+  differs from the updated `A` by as much as the update itself. The port calls `lu7elm`
+  with the current `nrank` and raises `nrank` when `lu7elm` reports a new
+  pivot, as `lu8rpc` does. Reported upstream: [#9](https://github.com/nwh/lusol/issues/9); it is
+  also the cause of [#7](https://github.com/nwh/lusol/issues/7) (rank lost when a row is deleted
+  after dependent rows were added).
 
 ## Interface
 

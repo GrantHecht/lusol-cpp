@@ -121,6 +121,13 @@ struct LU {
     for (auto* v : {&q, &lenc, &locc, &iploc, &iqinv}) v->resize(static_cast<size_t>(n));
     w.resize(static_cast<size_t>(n));
   }
+  Index mod(Index mode, double beta, std::vector<double>& v, std::vector<double>& wv) {
+    Index inform = -99;
+    lusol::lu8mod(mode, m, n, beta, v.data(), wv.data(), lena, luparm.data(), parmlu.data(),
+                  a.data(), indc.data(), indr.data(), p.data(), q.data(), lenc.data(),
+                  lenr.data(), locc.data(), locr.data(), inform);
+    return inform;
+  }
   // stored_U: the entries stored in rows p(1..nrank). storage_ok: rows in
   // pivotal positions nrank+1..m are empty and every row of U lies in
   // 1..lrow. (lenU = stored_U() after lu1fac. After updates lenU can fall
@@ -487,6 +494,30 @@ bool trapezoid_ok(const LU& f) {
   return true;
 }
 
+Dense diag_matrix(std::initializer_list<double> d) {
+  Dense A(static_cast<Index>(d.size()), static_cast<Index>(d.size()));
+  Index k = 0;
+  for (double x : d) A(k, k) = x, ++k;
+  return A;
+}
+
+// lu8mod on a rank-deficient U (nrank < m) must examine v at position
+// nrank+1. lusol8b.f raised nrank before calling lu7elm, which skipped it.
+void test_lu8mod_below_rank() {
+  for (Index piv = 0; piv <= 2; ++piv) {
+    Dense A = diag_matrix({1.0, 2.0, 0.0});
+    LU f(3, 3, 200, 3, piv);
+    f.exact();
+    check(f.factor(A) == 1 && f.nrank() == 2, "lu8mod below rank: factor");
+    std::vector<double> v{0, 0, 1}, wv{0, 0, 1};
+    A(2, 2) = 1.0;
+    Index inform = f.mod(1, 1.0, v, wv);
+    check(inform == 1, "lu8mod below rank: inform 1 (rank rises), got " + std::to_string(inform));
+    check(f.nrank() == 3, "lu8mod below rank: nrank 3");
+    check(factor_error(f, A) < 1e-14, "lu8mod below rank: LU = A");
+  }
+}
+
 // lu1fac leaves no stale rows beyond nrank and its row file ends at the
 // last row of U (lusol.f90 kept lenr < 0 or > 0 for those rows and set
 // lrow past entries it did not move; lu1rec later glued those entries onto
@@ -585,6 +616,53 @@ void test_tight_storage_factor() {
     }
 }
 
+// nwh/lusol#7: rows added to a rank-deficient factorization, then one
+// deleted: lu8dlr lost the rank through the lu8mod defect nwh/lusol#9
+// (see test_lu8mod_below_rank).
+void test_add_rows_then_delete() {
+  const double init[3][6] = {{1, 2, 3, 4, 0, 0}, {5, 6, 0, 0, 0, 0}, {0, 0, 0, 0, 7, 8}};
+  Dense A(3, 6);
+  for (Index i = 0; i < 3; ++i)
+    for (Index j = 0; j < 6; ++j) A(i, j) = init[i][j];
+  LU f(3, 6, 500, 6, 1);
+  f.parmlu[0] = 2.0;
+  f.parmlu[1] = 2.0;
+  check(f.factor(A) == 1, "issue 7: factor (rank deficient in columns)");
+  auto addrow = [&](Index col, double val) {
+    Dense B(f.m + 1, 6);
+    for (Index i = 0; i < f.m; ++i)
+      for (Index j = 0; j < 6; ++j) B(i, j) = A(i, j);
+    B(f.m, col) = val;
+    A = B;
+    std::vector<double> wv(6, 0.0);
+    wv[static_cast<size_t>(col)] = val;
+    f.m += 1;
+    Index inform = -99;
+    double diag = 0;
+    lusol::lu8adr(f.m, f.n, wv.data(), f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+                  f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
+                  f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
+    return inform;
+  };
+  check(addrow(0, 5.0) == 1 && factor_error(f, A) < 1e-14, "issue 7: add row 4");
+  // Row 5 = row 2 - row 4: the rank stays 4.
+  check(addrow(1, 6.0) == 0 && factor_error(f, A) < 1e-14, "issue 7: add row 5 (dependent)");
+  std::vector<double> v(6, 0.0), wv(6, 0.0);
+  Index inform = -99;
+  lusol::lu8dlr(1, f.m, f.n, 4, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+                f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
+                f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform);
+  Dense B(5, 6);
+  for (Index j = 0; j < 6; ++j)
+    for (Index i = 0, ii = 0; i < 5; ++i)
+      if (i != 3) B(ii++, j) = A(i, j);
+  // Rows 1, 2, 3, 5 of the 5 x 6 matrix have rank 4.
+  check(inform == 0 && f.nrank() == 4, "issue 7: delete row 4 keeps rank 4, got inform " +
+                                           std::to_string(inform) + " nrank " +
+                                           std::to_string(f.nrank()));
+  check(factor_error(f, B) < 1e-14, "issue 7: LU = A after deleting row 4");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -599,8 +677,10 @@ int main(int argc, char** argv) {
   run("test_known_rank", test_known_rank);
   run("test_errors", test_errors);
   run("test_updates", test_updates);
+  run("test_lu8mod_below_rank", test_lu8mod_below_rank);
   run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
   run("test_tight_storage_factor", test_tight_storage_factor);
+  run("test_add_rows_then_delete", test_add_rows_then_delete);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
