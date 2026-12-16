@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -112,6 +113,32 @@ struct LU {
                   locc.data(), locr.data());
   }
   Index nrank() const { return luparm[15]; }
+
+  // Size every array exactly as LUSOL documents it (m for row arrays, n for
+  // column arrays), so a sanitizer build reports any subscript past the end.
+  void exact() {
+    for (auto* v : {&p, &lenr, &locr, &iqloc, &ipinv}) v->resize(static_cast<size_t>(m));
+    for (auto* v : {&q, &lenc, &locc, &iploc, &iqinv}) v->resize(static_cast<size_t>(n));
+    w.resize(static_cast<size_t>(n));
+  }
+  // stored_U: the entries stored in rows p(1..nrank). storage_ok: rows in
+  // pivotal positions nrank+1..m are empty and every row of U lies in
+  // 1..lrow. (lenU = stored_U() after lu1fac. After updates lenU can fall
+  // short, as in LUSOL: lu7elm stores a new entry without counting it.)
+  Index stored_U() const {
+    Index sum = 0;
+    for (Index k = 1; k <= luparm[15]; ++k) sum += lenr[static_cast<size_t>(p[static_cast<size_t>(k - 1)] - 1)];
+    return sum;
+  }
+  bool storage_ok() const {
+    const Index nr = luparm[15], lrow = luparm[24];
+    for (Index k = 1; k <= m; ++k) {
+      const Index i = p[static_cast<size_t>(k - 1)], len = lenr[static_cast<size_t>(i - 1)];
+      if (k > nr && len != 0) return false;
+      if (k <= nr && len > 0 && locr[static_cast<size_t>(i - 1)] + len - 1 > lrow) return false;
+    }
+    return true;
+  }
 };
 
 // Relative error of the factors as a representation of A:
@@ -437,14 +464,66 @@ void test_updates() {
     }
 }
 
+// ---------------------------------------------------------------------
+// Regression tests for the places where this port differs from the
+// Fortran reference (README, "Differences from LUSOL"). Each fails on the
+// reference behaviour and passes on the port's.
+
+// lu1fac leaves no stale rows beyond nrank and its row file ends at the
+// last row of U (lusol.f90 kept lenr < 0 or > 0 for those rows and set
+// lrow past entries it did not move; lu1rec later glued those entries onto
+// the next row moved to the end of the file).
+void test_lu1fac_rows_beyond_rank() {
+  auto run = [](const Dense& A, Index piv, const std::string& tag) {
+    LU f(A.m, A.n, 20 * A.m * A.n + 100, std::max(A.m, A.n), piv);
+    f.exact();
+    Index inform = f.factor(A);
+    check(inform == 0 || inform == 1, tag + " inform");
+    check(f.storage_ok(), tag + " storage (lenr beyond nrank, lrow)");
+    check(f.luparm[23] == f.stored_U(), tag + " lenU = stored entries of U");
+    check(f.luparm[24] == f.luparm[23], tag + " row file is compact (lrow = lenU)");
+    check(factor_error(f, A) < 1e-12, tag + " LU = A");
+  };
+  for (Index piv = 0; piv <= 2; ++piv) {
+    for (Index nn : {12, 40}) {  // dense, rank nn/2
+      Dense A(nn, nn);
+      const Index r = nn / 2;
+      Dense B(nn, r), C(r, nn);
+      for (auto& x : B.x) x = nrand();
+      for (auto& x : C.x) x = nrand();
+      for (Index i = 0; i < nn; ++i)
+        for (Index j = 0; j < nn; ++j)
+          for (Index k = 0; k < r; ++k) A(i, j) += B(i, k) * C(k, j);
+      run(A, piv, "lu1fac beyond rank piv=" + std::to_string(piv) + " n=" + std::to_string(nn));
+    }
+    // Tall, sparse enough to start sparse and finish in the dense phase,
+    // which leaves the rows it does not pivot on with stale lenr.
+    const Index shapes[][2] = {{5, 3}, {30, 18}, {100, 70}};
+    for (const auto& sh : shapes)
+      for (int rep = 0; rep < 4; ++rep) {
+        Dense A = random_sparse(sh[0], sh[1], 0.3, false);
+        run(A, piv, "lu1fac beyond rank piv=" + std::to_string(piv) + " " +
+                        std::to_string(sh[0]) + "x" + std::to_string(sh[1]) + " rep " +
+                        std::to_string(rep));
+      }
+  }
+}
+
 }  // namespace
 
-int main() {
-  test_factor_and_solve();
-  test_shapes_and_scaling();
-  test_known_rank();
-  test_errors();
-  test_updates();
+int main(int argc, char** argv) {
+  // With arguments, run only the tests named there.
+  auto run = [&](const char* name, void (*test)()) {
+    bool wanted = argc == 1;
+    for (int k = 1; k < argc; ++k) wanted = wanted || std::strcmp(argv[k], name) == 0;
+    if (wanted) test();
+  };
+  run("test_factor_and_solve", test_factor_and_solve);
+  run("test_shapes_and_scaling", test_shapes_and_scaling);
+  run("test_known_rank", test_known_rank);
+  run("test_errors", test_errors);
+  run("test_updates", test_updates);
+  run("test_lu1fac_rows_beyond_rank", test_lu1fac_rows_beyond_rank);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

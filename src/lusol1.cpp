@@ -242,6 +242,19 @@ void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm_
     for (k = 1; k <= numl0; ++k) lenc(k) = iqloc(k);
     for (k = 1; k <= n; ++k) locc(k) = 0;
 
+    // Rows in pivotal positions nrank+1..m hold no part of U. Their lenr
+    // may still be negative (pivot rows of the dense LU, counted in lenU
+    // but not moved above) or positive (rows never pivoted on); make them
+    // empty. The row file ends at lu: a(lu+1..lrow) holds stale entries
+    // that lu1rec would attach to the next row moved to the end of the
+    // file. (Not in lusol.f90; see README, Differences from LUSOL.)
+    for (k = nrank + 1; k <= m; ++k) {
+      i = p(k);
+      if (lenr(i) < 0) lenU = lenU + lenr(i);
+      lenr(i) = 0;
+    }
+    lrow = lu;
+
     // Test for singularity.
     // lu6chk  sets  nsing, jsing, jumin, Lmax, Umax, DUmax, DUmin
     // (including entries from the dense LU).

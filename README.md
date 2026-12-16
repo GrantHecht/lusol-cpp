@@ -74,6 +74,14 @@ one, and has a regression test in `tests/test_lusol.cpp`.
 * **`lu8mod`, `lu8adr`, `lu8dlc`: `lu1rec` argument list** (`lusol8b.f`
   calls `lu1rec` with the old nine-argument list, without `ilast`). The port
   passes `ilast`. Reported upstream: [#11](https://github.com/nwh/lusol/issues/11).
+* **`lu1fac`: rows beyond the rank** (`lusol.f90:682`). After a
+  rank-deficient factorization, rows in pivotal positions `nrank+1..m` can keep
+  a negative `lenr` (pivot rows of the dense phase, also counted in `lenU`) or a
+  stale positive `lenr`, and `lrow` is set to `lenU` although the moved rows end
+  at `lu`; `lu1rec` later attaches the stale entries in `a(lu+1:lrow)` to the
+  next row moved to the end of the row file. The update routines then work on
+  rows that should be empty and return wrong factors. The port empties those
+  rows, removes them from `lenU`, and sets `lrow = lu`.
 
 ## Interface
 
