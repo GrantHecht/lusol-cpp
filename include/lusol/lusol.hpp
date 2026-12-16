@@ -139,7 +139,16 @@ void lu6mul(Index mode, Index m, Index n, double* v, double* w, Index lena, Inde
             const Index* locc, const Index* locr);
 
 // lu8rpc replaces column jrep of A (Bartels-Golub update).
-// mode1 = 0: old column taken as zero; 1: old column removed from U.
+// mode1 = 0: the old column is taken to be zero and is not removed from U,
+//            so U must hold no entry in column jrep. This holds for a
+//            column added by lu8adc or replaced earlier with mode1 = 1 and
+//            mode2 = 0; it is not ensured by a zero column of A: lu1fac's
+//            dense phase stores its pivots even when they are 0.0, and
+//            after updates U can hold the rounding error of a column of A
+//            that became zero. An entry left in column jrep gives a row of
+//            U with two entries in that column and wrong factors. If in
+//            doubt, use mode1 = 1.
+// mode1 = 1: the old column is removed from U.
 // mode2 = 0: new column zero; 1: v holds the new column (on exit
 // L v = a(new)); 2: v already satisfies L v = a(new). w is unused.
 // inform: -1 rank decreased, 0 same, 1 increased, 2 unstable,

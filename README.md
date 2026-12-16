@@ -196,6 +196,10 @@ Some behaviour of LUSOL that the port keeps, and that callers should know
   without a pivot and those whose diagonal is small (`Utol1`, `Utol2`). The
   latter keep their row in `U`; a pivot of the dense phase is stored even
   when it is 0.0.
+* `lu8rpc` with `mode1 = 0` does not remove the old column from `U`, so `U`
+  must hold no entry in column `jrep`. A zero column of `A` does not ensure
+  that (see the previous point; after updates `U` can also hold the rounding
+  error of a column of `A` that became zero). If in doubt, use `mode1 = 1`.
 
 ## Building
 
