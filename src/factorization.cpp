@@ -424,3 +424,178 @@ std::span<const Index> Factorization::column_order() const noexcept {
 }
 
 }  // namespace lusol
+
+// ---------------------------------------------------------------------------
+// Solves and products. The routines write their return values into luparm
+// and parmlu, so each call works on copies (the const members stay const and
+// may run concurrently).
+// ---------------------------------------------------------------------------
+
+namespace lusol {
+
+namespace {
+
+void check_size(std::size_t got, Index want, const char* what) {
+  if (static_cast<Index>(got) != want)
+    bad(std::string(what) + " has " + std::to_string(got) + " entries, expected " +
+        std::to_string(want));
+}
+
+double* ws_buffer(SolveWorkspace& ws, Index size) {
+  if (ws.size() < size) ws.resize(size);
+  return detail::WorkspaceAccess::data(ws);
+}
+
+}  // namespace
+
+double Factorization::Impl::lu6sol(Index mode, double* v, double* w, double small) const {
+  std::array<Index, 30> lp = luparm;
+  std::array<double, 30> pl = parmlu;
+  pl[2] = small;
+  Index inform = 0;
+  raw::lu6sol(mode, m, n, v, w, lena, lp.data(), pl.data(), a.data(), indc.data(),
+              indr.data(), p.data(), q.data(), lenc.data(), lenr.data(), locc.data(),
+              locr.data(), inform);
+  return pl[19];
+}
+
+void Factorization::Impl::lu6mul(Index mode, double* v, double* w) const {
+  std::array<Index, 30> lp = luparm;
+  std::array<double, 30> pl = parmlu;
+  raw::lu6mul(mode, m, n, v, w, lena, lp.data(), pl.data(), a.data(), indc.data(), indr.data(),
+              p.data(), q.data(), lenc.data(), lenr.data(), locc.data(), locr.data());
+}
+
+SolveInfo Factorization::solve(std::span<const double> b, std::span<double> x) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_size(b.size(), s.m, "solve: b");
+  check_size(x.size(), s.n, "solve: x");
+  std::copy(b.begin(), b.end(), s.ws1.begin());
+  return {s.lu6sol(5, s.ws1.data(), x.data(), s.opt.solve_zero_tolerance)};
+}
+
+SolveInfo Factorization::solve(std::span<const double> b, std::span<double> x,
+                               SolveWorkspace& ws) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(b.size(), s.m, "solve: b");
+  check_size(x.size(), s.n, "solve: x");
+  double* v = ws_buffer(ws, std::max(s.m, s.n));
+  std::copy(b.begin(), b.end(), v);
+  return {s.lu6sol(5, v, x.data(), s.opt.solve_zero_tolerance)};
+}
+
+SolveInfo Factorization::solve_transpose(std::span<const double> c, std::span<double> y) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_size(c.size(), s.n, "solve_transpose: c");
+  check_size(y.size(), s.m, "solve_transpose: y");
+  std::copy(c.begin(), c.end(), s.ws1.begin());
+  return {s.lu6sol(6, y.data(), s.ws1.data(), s.opt.solve_zero_tolerance)};
+}
+
+SolveInfo Factorization::solve_transpose(std::span<const double> c, std::span<double> y,
+                                         SolveWorkspace& ws) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(c.size(), s.n, "solve_transpose: c");
+  check_size(y.size(), s.m, "solve_transpose: y");
+  double* w = ws_buffer(ws, std::max(s.m, s.n));
+  std::copy(c.begin(), c.end(), w);
+  return {s.lu6sol(6, y.data(), w, s.opt.solve_zero_tolerance)};
+}
+
+void Factorization::solve_l(std::span<double> v) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "solve_l: v");
+  (void)s.lu6sol(1, v.data(), nullptr, s.opt.solve_zero_tolerance);
+}
+
+void Factorization::solve_l_transpose(std::span<double> v) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "solve_l_transpose: v");
+  (void)s.lu6sol(2, v.data(), nullptr, s.opt.solve_zero_tolerance);
+}
+
+SolveInfo Factorization::solve_u(std::span<const double> v, std::span<double> w) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "solve_u: v");
+  check_size(w.size(), s.n, "solve_u: w");
+  // lu6sol mode 3 (lu6U) reads v and does not write it.
+  return {s.lu6sol(3, const_cast<double*>(v.data()), w.data(), s.opt.solve_zero_tolerance)};
+}
+
+SolveInfo Factorization::solve_u_transpose(std::span<double> w, std::span<double> v) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(w.size(), s.n, "solve_u_transpose: w");
+  check_size(v.size(), s.m, "solve_u_transpose: v");
+  return {s.lu6sol(4, v.data(), w.data(), s.opt.solve_zero_tolerance)};
+}
+
+void Factorization::solve_l(std::span<const double> a, LSolvedColumn& out) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(a.size(), s.m, "solve_l: a");
+  out.values_.assign(a.begin(), a.end());
+  out.stamp_ = 0;
+  // As the update routines' own solve with L: zero tolerance drop_tolerance.
+  (void)s.lu6sol(1, out.values_.data(), nullptr, s.opt.drop_tolerance);
+  out.stamp_ = s.stamp;
+}
+
+void Factorization::multiply(std::span<const double> x, std::span<double> y) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(x.size(), s.n, "multiply: x");
+  check_size(y.size(), s.m, "multiply: y");
+  // lu6mul mode 5: v = L U w, w not altered.
+  s.lu6mul(5, y.data(), const_cast<double*>(x.data()));
+}
+
+void Factorization::multiply_transpose(std::span<const double> y, std::span<double> x,
+                                       SolveWorkspace& ws) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(y.size(), s.m, "multiply_transpose: y");
+  check_size(x.size(), s.n, "multiply_transpose: x");
+  double* v = ws_buffer(ws, std::max(s.m, s.n));
+  std::copy(y.begin(), y.end(), v);
+  s.lu6mul(6, v, x.data());  // mode 6: w = (L U)' v, v altered
+}
+
+void Factorization::multiply_l(std::span<double> v) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "multiply_l: v");
+  s.lu6mul(1, v.data(), nullptr);
+}
+
+void Factorization::multiply_l_transpose(std::span<double> v) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "multiply_l_transpose: v");
+  s.lu6mul(2, v.data(), nullptr);
+}
+
+void Factorization::multiply_u(std::span<const double> w, std::span<double> v) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(w.size(), s.n, "multiply_u: w");
+  check_size(v.size(), s.m, "multiply_u: v");
+  s.lu6mul(3, v.data(), const_cast<double*>(w.data()));  // mode 3: v = U w, w not altered
+}
+
+void Factorization::multiply_u_transpose(std::span<const double> v, std::span<double> w) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "multiply_u_transpose: v");
+  check_size(w.size(), s.n, "multiply_u_transpose: w");
+  s.lu6mul(4, const_cast<double*>(v.data()), w.data());  // mode 4: w = U' v, v not altered
+}
+
+}  // namespace lusol

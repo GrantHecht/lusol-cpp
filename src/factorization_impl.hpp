@@ -49,11 +49,19 @@ struct Factorization::Impl {
   bool full_rank() const noexcept;
   void require_order() const;
   void require_factors() const;
+  // lu6sol and lu6mul on copies of luparm/parmlu; lu6sol with parmlu[2] = small.
+  // lu6sol returns the residual (parmlu[19]).
+  double lu6sol(Index mode, double* v, double* w, double small) const;
+  void lu6mul(Index mode, double* v, double* w) const;
   template <class Fill>
   FactorStatus run(Index mm, Index nn, std::int64_t nelem, Fill&& fill);
 };
 
 namespace detail {
+struct WorkspaceAccess {
+  static double* data(SolveWorkspace& ws) noexcept { return ws.buffer_.data(); }
+};
+
 // Read access to the state, for the tests.
 struct FactorizationAccess {
   static const Factorization::Impl& impl(const Factorization& f) { return *f.impl_; }

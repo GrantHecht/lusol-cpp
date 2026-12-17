@@ -20,10 +20,16 @@ jobs:
           - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++, flags: "" }
           - { name: linux-asan-ubsan, os: ubuntu-latest, cc: clang, cxx: clang++,
               flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" }
+          - { name: linux-tsan, os: ubuntu-latest, cc: clang, cxx: clang++,
+              flags: "-fsanitize=thread -g" }
           - { name: macos, os: macos-latest, cc: clang, cxx: clang++, flags: "" }
           - { name: windows-msvc, os: windows-latest, cc: cl, cxx: cl, flags: "" }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Allow ThreadSanitizer's memory layout
+        if: matrix.name == 'linux-tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Configure
         shell: bash
@@ -49,7 +55,7 @@ jobs:
           fi
 
       - name: Install and consume with find_package
-        if: matrix.name != 'linux-asan-ubsan'
+        if: matrix.name != 'linux-asan-ubsan' && matrix.name != 'linux-tsan'
         shell: bash
         run: |
           cmake --install build --config Release

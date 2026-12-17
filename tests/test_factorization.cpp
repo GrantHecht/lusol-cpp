@@ -14,6 +14,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -571,6 +572,344 @@ void test_input_checks() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Solves and products
+// ---------------------------------------------------------------------------
+
+// lu6sol / lu6mul called directly on an object's arrays (small = parmlu[2]).
+struct RawOps {
+  const lusol::Factorization& f;
+  double raw_sol(Index mode, std::vector<double>& v, std::vector<double>& w, double small) const {
+    const auto& s = lusol::detail::FactorizationAccess::impl(f);
+    std::vector<Index> lp(s.luparm.begin(), s.luparm.end());
+    std::vector<double> pl(s.parmlu.begin(), s.parmlu.end());
+    pl[2] = small;
+    Index inform = 0;
+    lusol::raw::lu6sol(mode, s.m, s.n, v.data(), w.empty() ? nullptr : w.data(), s.lena,
+                       lp.data(), pl.data(), s.a.data(), s.indc.data(), s.indr.data(),
+                       s.p.data(), s.q.data(), s.lenc.data(), s.lenr.data(), s.locc.data(),
+                       s.locr.data(), inform);
+    return pl[19];
+  }
+  void raw_mul(Index mode, std::vector<double>& v, std::vector<double>& w) const {
+    const auto& s = lusol::detail::FactorizationAccess::impl(f);
+    std::vector<Index> lp(s.luparm.begin(), s.luparm.end());
+    std::vector<double> pl(s.parmlu.begin(), s.parmlu.end());
+    lusol::raw::lu6mul(mode, s.m, s.n, v.data(), w.empty() ? nullptr : w.data(), s.lena,
+                       lp.data(), pl.data(), s.a.data(), s.indc.data(), s.indr.data(),
+                       s.p.data(), s.q.data(), s.lenc.data(), s.lenr.data(), s.locc.data(),
+                       s.locr.data());
+  }
+};
+
+bool same(const std::vector<double>& x, const std::vector<double>& y) {
+  if (x.size() != y.size()) return false;
+  for (std::size_t t = 0; t < x.size(); ++t)
+    if (!same_bits(x[t], y[t])) return false;
+  return true;
+}
+bool same(std::span<const double> x, const std::vector<double>& y) {
+  return same(std::vector<double>(x.begin(), x.end()), y);
+}
+
+std::vector<double> random_vector(Index k, double scale = 1.0) {
+  std::vector<double> v(static_cast<std::size_t>(k));
+  for (auto& x : v) x = scale * (2.0 * urand() - 1.0);
+  return v;
+}
+
+// Every solve and product of the class equals the routine called with the same
+// zero tolerance, bitwise; the convenience, const and partial forms agree.
+void test_solves_match_routines() {
+  for (int piv = 0; piv < 4; ++piv) {
+    for (int t = 0; t < 10; ++t) {
+      Index m = irand(1, 30), n = irand(1, 30);
+      if (piv == 3) n = m;
+      Matrix A = random_matrix(m, n, irand(1, 4), piv == 3 || t % 3 ? 1.0 : 0.0);
+      if (piv == 3) {  // symmetric, diagonally dominant
+        Matrix S;
+        S.m = S.n = m;
+        for (Index i = 0; i < m; ++i) S.add(i, i, 10.0 + urand());
+        for (Index i = 1; i < m; ++i) {
+          const double x = urand();
+          S.add(i, i - 1, x);
+          S.add(i - 1, i, x);
+        }
+        S.finish();
+        A = S;
+      }
+      for (double tol : {0.0, 3.0e-13}) {
+        lusol::Options o;
+        o.pivoting = static_cast<lusol::Pivoting>(piv);
+        o.solve_zero_tolerance = tol;
+        lusol::Factorization f(o);
+        (void)f.factorize(A.csc());
+        const RawOps r{f};
+        const std::string tag = " piv=" + std::to_string(piv) + " " + std::to_string(m) + "x" +
+                                std::to_string(n) + " tol=" + std::to_string(tol);
+        lusol::SolveWorkspace ws;
+        const auto b = random_vector(m), c = random_vector(n);
+        // A x = b.
+        std::vector<double> x1(n), x2(n), v = b, w(n);
+        const double r1 = f.solve(b, x1).residual;
+        const double r2 = std::as_const(f).solve(b, x2, ws).residual;
+        const double r3 = r.raw_sol(5, v, w, tol);
+        check(same(x1, w) && same(x2, w) && same_bits(r1, r3) && same_bits(r2, r3),
+              "solve == lu6sol mode 5" + tag);
+        std::vector<double> lb = b, x3(n);
+        f.solve_l(lb);
+        const double r4 = f.solve_u(lb, x3).residual;
+        check(same(x3, w) && same_bits(r4, r3), "solve_l + solve_u == solve" + tag);
+        // A' y = c.
+        std::vector<double> y1(m), y2(m), vy(m), wc = c;
+        const double s1 = f.solve_transpose(c, y1).residual;
+        const double s2 = std::as_const(f).solve_transpose(c, y2, ws).residual;
+        const double s3 = r.raw_sol(6, vy, wc, tol);
+        check(same(y1, vy) && same(y2, vy) && same_bits(s1, s3) && same_bits(s2, s3),
+              "solve_transpose == lu6sol mode 6" + tag);
+        std::vector<double> cu = c, y3(m);
+        const double s4 = f.solve_u_transpose(cu, y3).residual;
+        f.solve_l_transpose(y3);
+        check(same(y3, vy) && same_bits(s4, s3),
+              "solve_u_transpose + solve_l_transpose == solve_transpose" + tag);
+        // Partial solves against modes 1-4.
+        std::vector<double> e = b, none;
+        (void)r.raw_sol(1, e, none, tol);
+        std::vector<double> g = b;
+        f.solve_l(g);
+        check(same(g, e), "solve_l == mode 1" + tag);
+        e = b;
+        (void)r.raw_sol(2, e, none, tol);
+        g = b;
+        f.solve_l_transpose(g);
+        check(same(g, e), "solve_l_transpose == mode 2" + tag);
+        // LSolvedColumn uses drop_tolerance, as the updates do.
+        lusol::LSolvedColumn spike;
+        f.solve_l(b, spike);
+        e = b;
+        (void)r.raw_sol(1, e, none, o.drop_tolerance);
+        check(same(spike.values(), e), "solve_l into LSolvedColumn == mode 1 with small" + tag);
+        // Products against lu6mul.
+        std::vector<double> px = random_vector(n), py(m), ry(m), rx = px;
+        f.multiply(px, py);
+        r.raw_mul(5, ry, rx);
+        check(same(py, ry) && same(rx, px), "multiply == lu6mul mode 5" + tag);
+        std::vector<double> qy = random_vector(m), qx(n), sy = qy, sx(n);
+        f.multiply_transpose(qy, qx, ws);
+        r.raw_mul(6, sy, sx);
+        check(same(qx, sx), "multiply_transpose == lu6mul mode 6" + tag);
+        for (Index mode = 1; mode <= 4; ++mode) {
+          std::vector<double> vm = random_vector(m), wn = random_vector(n);
+          std::vector<double> rv = vm, rw = wn;
+          r.raw_mul(mode, rv, rw);
+          if (mode == 1) f.multiply_l(vm);
+          if (mode == 2) f.multiply_l_transpose(vm);
+          if (mode == 3) f.multiply_u(wn, vm);
+          if (mode == 4) f.multiply_u_transpose(vm, wn);
+          check(same(vm, rv) && same(wn, rw),
+                "multiply_* == lu6mul mode " + std::to_string(mode) + tag);
+        }
+      }
+    }
+  }
+}
+
+double max_abs(const std::vector<double>& v) {
+  double r = 0;
+  for (double x : v) r = std::max(r, std::abs(x));
+  return r;
+}
+
+// Dense y = A x for a Matrix.
+std::vector<double> times(const Matrix& A, const std::vector<double>& x) {
+  std::vector<double> y(static_cast<std::size_t>(A.m), 0.0);
+  for (std::size_t l = 0; l < A.tv.size(); ++l) y[A.ti[l]] += A.tv[l] * x[A.tj[l]];
+  return y;
+}
+std::vector<double> times_t(const Matrix& A, const std::vector<double>& y) {
+  std::vector<double> x(static_cast<std::size_t>(A.n), 0.0);
+  for (std::size_t l = 0; l < A.tv.size(); ++l) x[A.tj[l]] += A.tv[l] * y[A.ti[l]];
+  return x;
+}
+
+void test_solve_accuracy_and_tolerance() {
+  // Nonsingular square systems: small residuals for A x = b and A' y = c.
+  for (int t = 0; t < 20; ++t) {
+    const Index m = irand(5, 80);
+    const Matrix A = random_matrix(m, m, 4, 1.0);
+    lusol::Factorization f;
+    if (f.factorize(A.csc()) != lusol::FactorStatus::kOk) continue;
+    const auto x0 = random_vector(m);
+    const auto b = times(A, x0);
+    std::vector<double> x(m), y(m);
+    (void)f.solve(b, x);
+    std::vector<double> d(m);
+    for (Index i = 0; i < m; ++i) d[i] = x[i] - x0[i];
+    check(max_abs(d) < 1e-10, "A x = b solved accurately");
+    const auto c = times_t(A, x0);
+    (void)f.solve_transpose(c, y);
+    for (Index i = 0; i < m; ++i) d[i] = y[i] - x0[i];
+    check(max_abs(d) < 1e-10, "A' y = c solved accurately");
+    std::vector<double> p(m);
+    f.multiply(x0, p);
+    for (Index i = 0; i < m; ++i) d[i] = p[i] - b[i];
+    check(max_abs(d) < 1e-12 * (1 + max_abs(b)), "multiply reproduces A x");
+  }
+  // solve_zero_tolerance (R4): with the default 0 a tiny right-hand side is
+  // solved like any other; with LUSOL's absolute tolerance it becomes x = 0.
+  {
+    Matrix A;
+    A.m = A.n = 2;
+    A.add(0, 0, 2.0);
+    A.add(0, 1, 1.0);
+    A.add(1, 1, 4.0);
+    A.finish();
+    for (double scale : {1.0, 1e-10, 1e-13, 1e-14, 1e-200}) {
+      lusol::Factorization f;
+      (void)f.factorize(A.csc());
+      const std::vector<double> b{3 * scale, 4 * scale};
+      std::vector<double> x(2);
+      (void)f.solve(b, x);
+      check(std::abs(x[0] / scale - 1) < 1e-15 && std::abs(x[1] / scale - 1) < 1e-15,
+            "default solve_zero_tolerance: scale " + std::to_string(scale) + " solved");
+    }
+    lusol::Options o;
+    o.solve_zero_tolerance = o.drop_tolerance;  // LUSOL's solves
+    lusol::Factorization f(o);
+    (void)f.factorize(A.csc());
+    const std::vector<double> b{3e-14, 4e-14};
+    std::vector<double> x(2);
+    (void)f.solve(b, x);
+    check(x[0] == 0 && x[1] == 0, "solve_zero_tolerance = drop_tolerance: LUSOL gives x = 0");
+  }
+  // Residual (R3): consistent singular systems give a rounding-level residual,
+  // inconsistent ones a residual of the size of the inconsistency.
+  int consistent_small = 0, consistent_total = 0;
+  for (int t = 0; t < 200; ++t) {
+    const Index m = 6;
+    Matrix A;
+    A.m = A.n = m;
+    std::vector<double> D(static_cast<std::size_t>(m * m));
+    for (Index i = 0; i < m; ++i) {
+      for (Index j = 0; j < m - 1; ++j) D[i + m * j] = urand() + 0.1;
+      D[i + m * (m - 1)] = D[i] + D[i + m];  // last column = first + second
+    }
+    for (Index j = 0; j < m; ++j)
+      for (Index i = 0; i < m; ++i) A.add(i, j, D[i + m * j]);
+    A.finish();
+    lusol::Factorization f;
+    if (f.factorize(A.csc()) != lusol::FactorStatus::kSingular) continue;
+    std::vector<double> b(m, 0.0), x(m);
+    for (Index i = 0; i < m; ++i)
+      for (Index j = 0; j < m; ++j) b[i] += D[i + m * j];
+    ++consistent_total;
+    if (f.solve(b, x).residual <= 1e-13 * max_abs(b)) ++consistent_small;
+  }
+  // Inconsistent: a zero row, b with a 1 there. (A dense block that is
+  // numerically singular can keep its small pivot within the rank, as LUSOL's
+  // dense phase stores every pivot; then nothing lies beyond the rank.)
+  for (int t = 0; t < 20; ++t) {
+    const Index m = irand(3, 30);
+    Matrix A = random_matrix(m, m, 3, 1.0);
+    Matrix Z;
+    Z.m = Z.n = m;
+    for (std::size_t l = 0; l < A.tv.size(); ++l)
+      if (A.ti[l] != m - 1) Z.add(A.ti[l], A.tj[l], A.tv[l]);
+    Z.finish();
+    lusol::Factorization f;
+    check(f.factorize(Z.csc()) == lusol::FactorStatus::kSingular && f.rank() < m,
+          "a zero row: singular");
+    std::vector<double> b = random_vector(m), x(m);
+    b[m - 1] = 0.5;
+    const double res = f.solve(b, x).residual;
+    check(res >= 0.5 && res < 0.5 + 1e-12 * (1 + max_abs(b)) * m,
+          "inconsistent system: residual of the inconsistency's size");
+  }
+  check(consistent_total > 150 && consistent_small == consistent_total,
+        "consistent singular systems: rounding-level residual (" +
+            std::to_string(consistent_small) + " of " + std::to_string(consistent_total) + ")");
+}
+
+void test_solve_misuse_and_state() {
+  const Matrix A = random_matrix(4, 4, 2, 1.0);
+  std::vector<double> b(4, 1.0), x(4), small(3);
+  lusol::Factorization f;
+  check_throws<std::logic_error>([&] { (void)f.solve(b, x); }, "solve before factorize throws");
+  (void)f.factorize(A.csc());
+  check_throws<std::invalid_argument>([&] { (void)f.solve(small, x); }, "solve: wrong b size");
+  check_throws<std::invalid_argument>([&] { (void)f.solve(b, small); }, "solve: wrong x size");
+  check_throws<std::invalid_argument>([&] { f.solve_l(small); }, "solve_l: wrong size");
+  check_throws<std::invalid_argument>([&] { f.multiply(small, x); }, "multiply: wrong size");
+  // keep_factors = false, then switched on (R7): no factors, solves throw.
+  lusol::Options o;
+  o.keep_factors = false;
+  lusol::Factorization g(o);
+  (void)g.factorize(A.csc());
+  o.keep_factors = true;
+  g.set_options(o);
+  check_throws<std::logic_error>([&] { (void)g.solve(b, x); },
+                                 "solve after keep_factors = false throws (also when switched on)");
+  // A failed factorization leaves no factors.
+  Matrix N = A;
+  N.val[0] = std::numeric_limits<double>::quiet_NaN();
+  (void)f.factorize(N.csc());
+  check_throws<std::logic_error>([&] { (void)f.solve(b, x); }, "solve after a failure throws");
+  // Moved-from objects (R10): copying one does not crash; the copy is moved-from too.
+  lusol::Factorization h;
+  (void)h.factorize(A.csc());
+  lusol::Factorization moved = std::move(h);
+  lusol::Factorization copy = h;  // NOLINT: copy of a moved-from object
+  check(!copy.has_factors() && !h.has_factors() && moved.has_factors(),
+        "moved-from object: copy works, no factors");
+  copy = moved;
+  check(copy.has_factors(), "assigning to a moved-from object");
+  // SolveWorkspace grows on first use.
+  lusol::SolveWorkspace ws;
+  (void)std::as_const(moved).solve(b, x, ws);
+  check(ws.size() >= 4, "SolveWorkspace grows to max(rows, cols)");
+}
+
+// Const solves from several threads on one object, each with its own
+// workspace, give bitwise the serial results.
+void test_concurrent_solves() {
+  const Index m = 200;
+  const Matrix A = random_matrix(m, m, 5, 1.0);
+  lusol::Factorization f;
+  (void)f.factorize(A.csc());
+  const int nthreads = 4, per = 50;
+  std::vector<std::vector<double>> rhs, expect_x, expect_y;
+  for (int t = 0; t < nthreads * per; ++t) {
+    rhs.push_back(random_vector(m));
+    std::vector<double> x(m), y(m);
+    (void)f.solve(rhs.back(), x);
+    (void)f.solve_transpose(rhs.back(), y);
+    expect_x.push_back(x);
+    expect_y.push_back(y);
+  }
+  std::vector<int> ok(nthreads, 0);
+  std::vector<std::thread> pool;
+  for (int th = 0; th < nthreads; ++th) {
+    pool.emplace_back([&, th] {
+      lusol::SolveWorkspace ws;
+      const lusol::Factorization& cf = f;
+      std::vector<double> x(m), y(m), v(m), u(m);
+      for (int t = th * per; t < (th + 1) * per; ++t) {
+        (void)cf.solve(rhs[t], x, ws);
+        (void)cf.solve_transpose(rhs[t], y, ws);
+        v = rhs[t];
+        cf.solve_l(v);
+        (void)cf.solve_u(v, u);
+        cf.multiply(x, v);
+        if (same(x, expect_x[t]) && same(y, expect_y[t]) && same(u, expect_x[t])) ++ok[th];
+      }
+    });
+  }
+  for (auto& t : pool) t.join();
+  int total = 0;
+  for (int k : ok) total += k;
+  check(total == nthreads * per, "concurrent const solves equal the serial results");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -581,6 +920,10 @@ int main(int argc, char** argv) {
   test_result_independent_of_history();
   test_statuses_and_rank();
   test_input_checks();
+  test_solves_match_routines();
+  test_solve_accuracy_and_tolerance();
+  test_solve_misuse_and_state();
+  test_concurrent_solves();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

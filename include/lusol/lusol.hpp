@@ -164,6 +164,18 @@ enum class [[nodiscard]] FactorStatus : std::uint8_t {
   kOutOfStorage,     // StorageOptions::max_length reached; no factors
 };
 
+// What a solve reports besides its solution: residual is the 1-norm of the
+// components of the right-hand side that lie beyond the rank (rows p[k],
+// k >= rank()) after the solve with L (solve, solve_u) or with U'
+// (solve_transpose, solve_u_transpose), which the solution cannot match. It is
+// zero when rank() == rows() (resp. cols()). For a consistent singular system
+// it is a rounding-level number, not necessarily zero. Diagonals within the
+// rank that were flagged small are divided by like the others (LUSOL's dense
+// phase keeps every pivot): the residual does not account for them.
+struct SolveInfo {
+  double residual = 0;
+};
+
 struct Statistics {
   // Of the last factorization (LUSOL's names in parentheses).
   Index rank = 0;                  // current rank (nrank)
@@ -198,8 +210,39 @@ struct Statistics {
 };
 
 namespace detail {
-struct FactorizationAccess;  // for the tests
-}
+struct FactorizationAccess;  // the tests' read access
+struct WorkspaceAccess;
+}  // namespace detail
+
+// L^{-1} a for a column a, as solve_l computes it for an update (the first
+// half of an FTRAN). replace_column, add_column and rank_one_update accept it
+// and skip their own solve with L. It records the factors it was computed
+// with: using it after any change of those factors throws std::logic_error.
+class LSolvedColumn {
+ public:
+  LSolvedColumn() = default;
+  std::span<const double> values() const noexcept { return values_; }
+
+ private:
+  friend class Factorization;
+  std::vector<double> values_;
+  std::uint64_t stamp_ = 0;
+};
+
+// Scratch for the const solves and products that need it: max(rows, cols)
+// doubles, allocated on first use if smaller. One per concurrent caller.
+class SolveWorkspace {
+ public:
+  SolveWorkspace() = default;
+  explicit SolveWorkspace(Index size) : buffer_(static_cast<std::size_t>(size)) {}
+  void resize(Index size) { buffer_.resize(static_cast<std::size_t>(size)); }
+  Index size() const noexcept { return static_cast<Index>(buffer_.size()); }
+
+ private:
+  friend struct detail::WorkspaceAccess;
+  std::vector<double> buffer_;
+};
+
 
 // ---------------------------------------------------------------------------
 // The factorization
@@ -259,6 +302,41 @@ class Factorization {
   // and column_order()[k]; positions k >= rank() are not pivoted.
   std::span<const Index> row_order() const noexcept;     // p, rows() entries
   std::span<const Index> column_order() const noexcept;  // q, cols() entries
+
+  // ---- Solves (rows() = m, cols() = n) -------------------------------------
+  // x (n) solves A x = b (m); y (m) solves A' y = c (n). For singular or
+  // rectangular A the solution is LUSOL's: components beyond the rank are zero.
+  // The convenience forms use the object's own workspace (not const); the const
+  // forms take one.
+  SolveInfo solve(std::span<const double> b, std::span<double> x);
+  SolveInfo solve(std::span<const double> b, std::span<double> x, SolveWorkspace& ws) const;
+  SolveInfo solve_transpose(std::span<const double> c, std::span<double> y);
+  SolveInfo solve_transpose(std::span<const double> c, std::span<double> y,
+                            SolveWorkspace& ws) const;
+
+  // Partial solves, in place or with the input overwritten, as in LUSOL.
+  // solve(b, x) is solve_l(b) followed by solve_u(b, x); solve_transpose(c, y)
+  // is solve_u_transpose(c, y) followed by solve_l_transpose(y).
+  void solve_l(std::span<double> v) const;            // v (m) := L^{-1} v
+  void solve_l_transpose(std::span<double> v) const;  // v (m) := L^{-T} v
+  SolveInfo solve_u(std::span<const double> v, std::span<double> w) const;  // w (n): U w = v
+  SolveInfo solve_u_transpose(std::span<double> w, std::span<double> v) const;  // v (m):
+                                                                     // U' v = w; w overwritten
+  // out := L^{-1} a (m) for an update, with drop_tolerance as the zero
+  // tolerance (as the update's own solve with L): replace_column(j, out)
+  // gives bitwise the same factors as replace_column(j, a).
+  void solve_l(std::span<const double> a, LSolvedColumn& out) const;
+
+  // ---- Products with the factors ------------------------------------------
+  // With L*U, the matrix the factors represent (it differs from the input by
+  // the dropped entries): y (m) = L U x (n); x (n) = (L U)' y (m).
+  void multiply(std::span<const double> x, std::span<double> y) const;
+  void multiply_transpose(std::span<const double> y, std::span<double> x,
+                          SolveWorkspace& ws) const;
+  void multiply_l(std::span<double> v) const;            // v (m) := L v
+  void multiply_l_transpose(std::span<double> v) const;  // v (m) := L' v
+  void multiply_u(std::span<const double> w, std::span<double> v) const;  // v (m) := U w (n)
+  void multiply_u_transpose(std::span<const double> v, std::span<double> w) const;  // w := U'v
 
  private:
   friend struct detail::FactorizationAccess;
