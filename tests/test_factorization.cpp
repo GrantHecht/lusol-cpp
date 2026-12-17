@@ -2096,6 +2096,23 @@ void test_option_timing() {
     check(rh.rank_change == 0 && rg.rank_change == -1 && g.rank() == 2 && h.rank() == 3,
           "singularity tolerances apply at the next update");
   }
+  {  // singularity_tolerance: also at the next factorize
+    Matrix D;
+    D.m = D.n = 2;
+    D.add(0, 0, 1.0);
+    D.add(1, 1, 1.0e-3);
+    D.finish();
+    lusol::Factorization g;
+    const lusol::FactorStatus s0 = g.factorize(D.csc());
+    const auto flagged0 = g.statistics().flagged_columns;
+    lusol::Options o = g.options();
+    o.singularity_tolerance = 1.0e-2;
+    g.set_options(o);
+    const lusol::FactorStatus s1 = g.factorize(D.csc());
+    check(s0 == lusol::FactorStatus::kOk && flagged0 == 0 &&
+              s1 == lusol::FactorStatus::kSingular && g.statistics().flagged_columns == 1,
+          "singularity_tolerance applies at the next factorize");
+  }
   {  // pivoting, keep_factors, factor_tolerance: only at the next factorize
     lusol::Options o = f.options();
     o.pivoting = lusol::Pivoting::kComplete;

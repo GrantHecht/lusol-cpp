@@ -340,10 +340,11 @@ class Factorization {
   //     density_rows_off, density_dense: at the next factorize. (What a
   //     factorization kept, keep_factors, stays what it was: has_factors()
   //     does not change by set_options.)
-  //   * update_tolerance, drop_tolerance, singularity_tolerance,
-  //     relative_singularity_tolerance, compression_factor: at the next update.
-  //     drop_tolerance is also what solve_l(a, out) uses, at that call, and the
-  //     next factorize uses it as well.
+  //   * update_tolerance: at the next update.
+  //   * singularity_tolerance, relative_singularity_tolerance, compression_factor:
+  //     at the next factorize and at the next update (both read them).
+  //   * drop_tolerance: at the next update and at the next factorize; it is also
+  //     what solve_l(a, out) uses, at that call.
   //   * storage.initial_length, initial_factor: at the next factorize;
   //     storage.growth_factor and storage.max_length: at the next factorize and
   //     at every growth in an update.
@@ -438,11 +439,11 @@ class Factorization {
   // Partial solves, in place or with the input overwritten, as in LUSOL.
   // solve_l, solve_l_transpose, multiply_l and multiply_l_transpose work in
   // place on their one vector. In every function with two vectors, other than
-  // solve and solve_transpose, the two must not share any address, not even
-  // partly (the routines read one while writing the other): std::invalid_argument
-  // is thrown, before anything is written. In solve(b, x), solve_transpose(c, y)
-  // and multiply_transpose(y, x, ws) the input is copied first, so the two may
-  // be the same vector, and may overlap. solve_l(a, out) needs a to be other
+  // solve, solve_transpose and multiply_transpose(y, x, ws), the two must not
+  // share any address, not even partly (the routines read one while writing the
+  // other): std::invalid_argument is thrown, before anything is written. In
+  // solve(b, x), solve_transpose(c, y) and multiply_transpose(y, x, ws) the
+  // input is copied first, so the two may be the same vector, and may overlap. solve_l(a, out) needs a to be other
   // than out.values(). A vector that is written must not point into this
   // object's own storage (std::invalid_argument).
   // solve(b, x) is solve_l(b) followed by solve_u(b, x); solve_transpose(c, y)
