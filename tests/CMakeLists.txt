@@ -9,3 +9,10 @@ find_package(Threads REQUIRED)
 target_link_libraries(lusol_factorization_tests PRIVATE lusol::lusol Threads::Threads)
 target_compile_features(lusol_factorization_tests PRIVATE cxx_std_20)
 add_test(NAME lusol_factorization_tests COMMAND lusol_factorization_tests)
+
+# The tests redo some of the library's arithmetic and compare bitwise, so they
+# are built without contraction too (as the library).
+if(NOT MSVC)
+  target_compile_options(lusol_tests PRIVATE -ffp-contract=off)
+  target_compile_options(lusol_factorization_tests PRIVATE -ffp-contract=off)
+endif()

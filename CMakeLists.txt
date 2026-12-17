@@ -44,6 +44,10 @@ if(MSVC)
   target_compile_options(lusol PRIVATE /W4)
 else()
   target_compile_options(lusol PRIVATE -Wall -Wextra -Wpedantic)
+  # No fused multiply-add contraction: LUSOL's code paths depend on where the
+  # factors lie in storage, and a*b + c contracted on one path but not on
+  # another rounds differently, so results would depend on the storage.
+  target_compile_options(lusol PRIVATE -ffp-contract=off)
 endif()
 
 if(LUSOL_BUILD_TESTS)
