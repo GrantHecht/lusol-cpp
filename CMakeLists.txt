@@ -41,7 +41,10 @@ target_include_directories(lusol
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 if(MSVC)
-  target_compile_options(lusol PRIVATE /W4)
+  # /EHsc explicitly: the library throws, and CMAKE_CXX_FLAGS given on the command
+  # line replaces CMake's default that holds it (without it objects are not
+  # destroyed when an exception passes through).
+  target_compile_options(lusol PRIVATE /W4 /EHsc)
 else()
   target_compile_options(lusol PRIVATE -Wall -Wextra -Wpedantic)
   # No fused multiply-add contraction: LUSOL's code paths depend on where the

@@ -20,6 +20,16 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "fsanitize=thread")
   add_test(NAME lusol_allocation_failure_tests COMMAND lusol_allocation_failure_tests)
 endif()
 
+# The tests throw and catch: /EHsc, see the top-level CMakeLists.txt.
+if(MSVC)
+  foreach(t lusol_tests lusol_factorization_tests)
+    target_compile_options(${t} PRIVATE /EHsc)
+  endforeach()
+  if(TARGET lusol_allocation_failure_tests)
+    target_compile_options(lusol_allocation_failure_tests PRIVATE /EHsc)
+  endif()
+endif()
+
 # The tests redo some of the library's arithmetic and compare bitwise, so they
 # are built without contraction too (as the library).
 if(NOT MSVC)
