@@ -1759,6 +1759,392 @@ void test_refactorization_advice() {
         "version 0.2.0");
 }
 
+// ---------------------------------------------------------------------------
+// Repairs after the interface review: overlapping vectors, input in the
+// object's own storage, non-finite data in updates, the fill advice, the state
+// after a throwing factorize, option timing, negative workspace sizes.
+// ---------------------------------------------------------------------------
+
+Matrix diag_matrix(const std::vector<double>& d) {
+  Matrix A;
+  A.m = A.n = static_cast<Index>(d.size());
+  for (Index i = 0; i < A.m; ++i) A.add(i, i, d[static_cast<std::size_t>(i)]);
+  A.finish();
+  return A;
+}
+
+bool vectors_equal_bits(const std::vector<double>& x, const std::vector<double>& y) {
+  if (x.size() != y.size()) return false;
+  for (std::size_t t = 0; t < x.size(); ++t)
+    if (!same_bits(x[t], y[t])) return false;
+  return true;
+}
+
+void test_overlap_and_own_storage() {
+  // Overlapping vectors in partial solves and products.
+  const Matrix A = random_matrix(5, 5, 3, 1.0);
+  lusol::Factorization f;
+  check(f.factorize(A.csc()) != lusol::FactorStatus::kNoDiagonalPivot && f.has_factors(),
+        "overlap matrix factorizes");
+  std::vector<double> z(5), buf(10);
+  for (double& x : z) x = urand();
+  for (double& x : buf) x = urand();
+  const std::vector<double> z0 = z, buf0 = buf;
+  const auto no_change = [&](const char* what) {
+    check(vectors_equal_bits(z, z0) && vectors_equal_bits(buf, buf0),
+          std::string(what) + ": nothing written");
+  };
+  check_throws<std::invalid_argument>([&] { (void)f.solve_u(z, z); }, "solve_u(z, z)");
+  check_throws<std::invalid_argument>([&] { (void)f.solve_u_transpose(z, z); },
+                                      "solve_u_transpose(z, z)");
+  check_throws<std::invalid_argument>([&] { f.multiply(z, z); }, "multiply(z, z)");
+  check_throws<std::invalid_argument>([&] { f.multiply_u(z, z); }, "multiply_u(z, z)");
+  check_throws<std::invalid_argument>([&] { f.multiply_u_transpose(z, z); },
+                                      "multiply_u_transpose(z, z)");
+  no_change("identical spans");
+  // Partial overlap, both directions.
+  const std::span<double> lo(buf.data(), 5), hi(buf.data() + 3, 5), far(buf.data() + 5, 5);
+  check_throws<std::invalid_argument>([&] { (void)f.solve_u(lo, hi); }, "solve_u partial a");
+  check_throws<std::invalid_argument>([&] { (void)f.solve_u(hi, lo); }, "solve_u partial b");
+  check_throws<std::invalid_argument>([&] { (void)f.solve_u_transpose(lo, hi); },
+                                      "solve_u_transpose partial a");
+  check_throws<std::invalid_argument>([&] { (void)f.solve_u_transpose(hi, lo); },
+                                      "solve_u_transpose partial b");
+  check_throws<std::invalid_argument>([&] { f.multiply(lo, hi); }, "multiply partial a");
+  check_throws<std::invalid_argument>([&] { f.multiply(hi, lo); }, "multiply partial b");
+  check_throws<std::invalid_argument>([&] { f.multiply_u(lo, hi); }, "multiply_u partial a");
+  check_throws<std::invalid_argument>([&] { f.multiply_u(hi, lo); }, "multiply_u partial b");
+  check_throws<std::invalid_argument>([&] { f.multiply_u_transpose(lo, hi); },
+                                      "multiply_u_transpose partial a");
+  check_throws<std::invalid_argument>([&] { f.multiply_u_transpose(hi, lo); },
+                                      "multiply_u_transpose partial b");
+  no_change("partial overlap");
+  // Adjacent, not overlapping, spans work.
+  check(f.solve_u(lo, far).residual >= 0.0, "adjacent spans are fine");
+  // In place where documented: same result as separate vectors, bitwise.
+  {
+    lusol::SolveWorkspace ws;
+    std::vector<double> b = z0, x(5), ref(5);
+    (void)std::as_const(f).solve(b, ref, ws);
+    std::vector<double> bb = z0;
+    (void)std::as_const(f).solve(bb, bb, ws);
+    check(vectors_equal_bits(bb, ref), "solve(b, b) in place");
+    std::vector<double> c = z0, yref(5);
+    (void)std::as_const(f).solve_transpose(c, yref, ws);
+    std::vector<double> cc = z0;
+    (void)std::as_const(f).solve_transpose(cc, cc, ws);
+    check(vectors_equal_bits(cc, yref), "solve_transpose(c, c) in place");
+    std::vector<double> mref(5), mm = z0;
+    f.multiply_transpose(z0, mref, ws);
+    f.multiply_transpose(mm, mm, ws);
+    check(vectors_equal_bits(mm, mref), "multiply_transpose(y, y) in place");
+    std::vector<double> l1 = z0, l2 = z0;
+    f.solve_l(l1);
+    f.solve_l(l2);
+    check(vectors_equal_bits(l1, l2), "solve_l in place");
+    lusol::LSolvedColumn out;
+    f.solve_l(z0, out);
+    check_throws<std::invalid_argument>([&] { f.solve_l(out.values(), out); },
+                                        "solve_l(a, out) with a = out.values()");
+  }
+
+  // Input in the object's own storage: factorize.
+  {
+    lusol::Factorization g;
+    Matrix I = diag_matrix({1.0, 2.0});
+    check(g.factorize(I.csc()) == lusol::FactorStatus::kOk, "2x2 factorizes");
+    const Logical before = logical(g);
+    const std::vector<Index> col{0, 1};
+    const std::vector<double> val{1.0, 1.0};
+    lusol::TripletView<Index> t{2000, 2, g.row_order(), col, val};
+    check_throws<std::invalid_argument>([&] { (void)g.factorize(t); },
+                                        "factorize from row_order()");
+    lusol::TripletView<Index> t2{2, 2, col, g.column_order(), val};
+    check_throws<std::invalid_argument>([&] { (void)g.factorize(t2); },
+                                        "factorize from column_order()");
+    const auto& s = lusol::detail::FactorizationAccess::impl(g);
+    const std::span<const double> own_vals(s.a.data(), 2);
+    lusol::TripletView<Index> t3{2, 2, col, col, own_vals};
+    check_throws<std::invalid_argument>([&] { (void)g.factorize(t3); },
+                                        "factorize from the value array");
+    lusol::CscView<Index> c1{2, 2, std::span<const Index>(s.p.data(), 3), I.row, I.val};
+    check_throws<std::invalid_argument>([&] { (void)g.factorize(c1); },
+                                        "factorize with col_start in own storage");
+    const std::vector<Index> start{0, 1, 2};
+    lusol::CscView<Index> c2{2, 2, start, g.column_order(), val};
+    check_throws<std::invalid_argument>([&] { (void)g.factorize(c2); },
+                                        "factorize CSC with row_index in own storage");
+    lusol::ColumnSelection<Index> sel{g.column_order(), 1.0};
+    check_throws<std::invalid_argument>([&] { (void)g.factorize(I.csc(), sel); },
+                                        "factorize with the selection in own storage");
+    check(g.has_factors() && logical(g) == before, "own-storage input leaves the factors alone");
+    // u_row views.
+    lusol::Factorization h;
+    Matrix D;
+    D.m = D.n = 3;
+    for (Index i = 0; i < 3; ++i)
+      for (Index j = 0; j < 3; ++j) D.add(i, j, (i == j ? 5.0 : 1.0) + 0.1 * double(i + j));
+    D.finish();
+    check(h.factorize(D.csc()) == lusol::FactorStatus::kOk, "dense 3x3");
+    const lusol::URow ur = h.u_row(0);
+    const Logical hb = logical(h);
+    check_throws<std::invalid_argument>(
+        [&] {
+          lusol::TripletView<Index> tv{4, 4, ur.columns, ur.columns, ur.values};
+          (void)h.factorize(tv);
+        },
+        "factorize from u_row() views");
+    check(logical(h) == hb, "u_row input leaves the factors alone");
+    // Updates and written outputs.
+    const auto& hs = lusol::detail::FactorizationAccess::impl(h);
+    const std::span<double> own(const_cast<double*>(hs.a.data()), 3);
+    const std::span<const double> own_c(hs.a.data(), 3);
+    check_throws<std::invalid_argument>([&] { (void)h.replace_column(0, own_c); },
+                                        "replace_column from own storage");
+    check_throws<std::invalid_argument>([&] { (void)h.add_column(own_c); },
+                                        "add_column from own storage");
+    check_throws<std::invalid_argument>([&] { (void)h.add_row(own_c); },
+                                        "add_row from own storage");
+    check_throws<std::invalid_argument>([&] { (void)h.replace_row(0, own_c); },
+                                        "replace_row from own storage");
+    check_throws<std::invalid_argument>(
+        [&] { (void)h.rank_one_update(1.0, own_c, std::span<const double>(D.val.data(), 3)); },
+        "rank_one_update v from own storage");
+    check_throws<std::invalid_argument>(
+        [&] { (void)h.rank_one_update(1.0, std::span<const double>(D.val.data(), 3), own_c); },
+        "rank_one_update w from own storage");
+    check_throws<std::invalid_argument>([&] { h.solve_l(own); }, "solve_l into own storage");
+    check_throws<std::invalid_argument>([&] { h.multiply_l(own); }, "multiply_l into own storage");
+    std::vector<double> in3(3, 1.0);
+    check_throws<std::invalid_argument>([&] { (void)h.solve(in3, own); },
+                                        "solve into own storage");
+    check_throws<std::invalid_argument>([&] { (void)h.solve_u(in3, own); },
+                                        "solve_u into own storage");
+    check_throws<std::invalid_argument>([&] { h.multiply_u(in3, own); },
+                                        "multiply_u into own storage");
+    check(h.has_factors() && logical(h) == hb && h.statistics().updates == 0,
+          "own-storage arguments leave the factors alone");
+  }
+}
+
+void test_update_non_finite() {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  Matrix A = random_matrix(5, 5, 3, 1.0);
+  lusol::Factorization f;
+  (void)f.factorize(A.csc());
+  // One clean update first, so that "unchanged" includes a nonzero update count.
+  const std::vector<double> good{0.5, 1.0, 0.0, 2.0, 0.25};
+  check(f.replace_column(1, good).status != lusol::UpdateStatus::kOutOfStorage,
+        "clean update before");
+  lusol::LSolvedColumn spike;
+  f.solve_l(good, spike);
+  lusol::LSolvedColumn bad_spike;
+  std::vector<double> badcol = good;
+  badcol[2] = nan;
+  f.solve_l(badcol, bad_spike);
+  const Logical before = logical(f);
+  const auto adv = f.refactorization_advice().reasons;
+  const Index upd = f.statistics().updates;
+  std::vector<double> badrow = good;
+  badrow[3] = inf;
+  std::vector<double> badvec = good;
+  badvec[0] = -inf;
+  const auto expect = [&](const lusol::UpdateResult& r, const char* what) {
+    check(r.status == lusol::UpdateStatus::kNonFiniteInput && r.rank_change == 0,
+          std::string(what) + ": kNonFiniteInput");
+    check(f.has_factors() && logical(f) == before && f.statistics().updates == upd &&
+              f.refactorization_advice().reasons == adv && f.rows() == 5 && f.cols() == 5,
+          std::string(what) + ": factors untouched");
+  };
+  expect(f.replace_column(0, badcol), "replace_column NaN");
+  expect(f.replace_column(0, bad_spike), "replace_column spike NaN");
+  expect(f.add_column(badcol), "add_column NaN");
+  expect(f.add_column(bad_spike), "add_column spike NaN");
+  expect(f.add_row(badrow), "add_row Inf");
+  expect(f.replace_row(2, badrow), "replace_row Inf");
+  expect(f.rank_one_update(nan, good, good), "rank_one_update beta NaN");
+  expect(f.rank_one_update(inf, good, good), "rank_one_update beta Inf");
+  expect(f.rank_one_update(1.0, badvec, good), "rank_one_update v -Inf");
+  expect(f.rank_one_update(1.0, good, badvec), "rank_one_update w -Inf");
+  expect(f.rank_one_update(1.0, bad_spike, good), "rank_one_update spike NaN");
+  expect(f.rank_one_update(1.0, spike, badvec), "rank_one_update spike, w -Inf");
+  // The factors still work, and an L-solved column made before stays valid.
+  lusol::Factorization g = f;
+  check(f.replace_column(0, spike).status != lusol::UpdateStatus::kNonFiniteInput &&
+            g.replace_column(0, good).status != lusol::UpdateStatus::kNonFiniteInput &&
+            logical(f) == logical(g),
+        "after the refusals the update works and the spike is still valid");
+  // The reviewer's example: identity, column 0 replaced by {NaN, 0}.
+  lusol::Factorization I;
+  (void)I.factorize(diag_matrix({1.0, 1.0}).csc());
+  const std::vector<double> c{nan, 0.0};
+  check(I.replace_column(0, c).status == lusol::UpdateStatus::kNonFiniteInput,
+        "identity, column {NaN, 0}");
+  std::vector<double> b{3.0, 4.0}, x(2);
+  (void)I.solve(b, x);
+  check(x[0] == 3.0 && x[1] == 4.0, "identity still solves");
+}
+
+void test_fill_advice_counts_u() {
+  using R = lusol::RefactorizationReason;
+  lusol::Options o;
+  o.refactorization.max_fill_ratio = 2.0;
+  lusol::Factorization f(o);
+  Matrix A;
+  A.m = A.n = 2;
+  A.add(0, 0, 1.0);  // diag(1, 0)
+  A.finish();
+  (void)f.factorize(A.csc());
+  check(f.statistics().u_nonzeros == 1, "diag(1,0): one U entry");
+  const std::vector<double> col{1.0, 1.0};
+  (void)f.replace_column(1, col);
+  const lusol::Statistics st = f.statistics();
+  check(st.u_nonzeros == 3, "U grew to 3 entries");
+  check(f.refactorization_advice().has(R::kFill),
+        "kFill from the real count of U entries (LUSOL's counter says " +
+            std::to_string(lusol::detail::FactorizationAccess::impl(f).luparm[23]) + ")");
+  // Without growth the bit stays off, and it matches statistics() in a random run.
+  Matrix B = random_matrix(20, 20, 3, 1.0);
+  lusol::Options o2;
+  o2.refactorization.max_fill_ratio = 1.0;
+  lusol::Factorization g(o2);
+  (void)g.factorize(B.csc());
+  const Index fill0 = lusol::detail::FactorizationAccess::impl(g).fill0;
+  check(fill0 == g.statistics().l_nonzeros + g.statistics().u_nonzeros, "fill0 is the counted fill");
+  for (int t = 0; t < 30; ++t) {
+    std::vector<double> c(20, 0.0);
+    c[static_cast<std::size_t>(irand(0, 19))] = 1.0;
+    c[static_cast<std::size_t>(irand(0, 19))] = 0.5;
+    if (g.replace_column(irand(0, 19), c).status == lusol::UpdateStatus::kOutOfStorage) break;
+    const lusol::Statistics s = g.statistics();
+    check(g.refactorization_advice().has(R::kFill) == (s.l_nonzeros + s.u_nonzeros > fill0),
+          "kFill iff the counted fill exceeds the ratio");
+  }
+}
+
+void test_factorize_failure_states() {
+  // Invalid arguments leave the old factors untouched.
+  Matrix A = random_matrix(4, 4, 2, 1.0);
+  lusol::Factorization f;
+  (void)f.factorize(A.csc());
+  const Logical before = logical(f);
+  std::vector<double> b(4, 1.0), x0(4), x1(4);
+  (void)f.solve(b, x0);
+  const auto untouched = [&](const char* what) {
+    (void)f.solve(b, x1);
+    check(f.has_factors() && logical(f) == before && vectors_equal_bits(x0, x1) &&
+              f.rows() == 4 && f.cols() == 4,
+          std::string(what) + ": old factors untouched");
+  };
+  {
+    std::vector<Index> start = A.start;
+    std::swap(start[1], start[2]);  // decreasing
+    lusol::CscView<Index> v{4, 4, start, A.row, A.val};
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(v); }, "decreasing col_start");
+    untouched("decreasing col_start");
+    std::vector<Index> wrong(A.start.begin(), A.start.end() - 1);
+    lusol::CscView<Index> v2{4, 4, wrong, A.row, A.val};
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(v2); }, "short col_start");
+    untouched("short col_start");
+    std::vector<Index> row = A.row;
+    row[0] = 9;
+    lusol::CscView<Index> v3{4, 4, A.start, row, A.val};
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(v3); }, "row index out of range");
+    untouched("row index out of range");
+    lusol::TripletView<Index> t{0, 4, A.ti, A.tj, A.tv};
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(t); }, "zero rows");
+    untouched("zero rows");
+    const std::vector<Index> sel{0, 77};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(A.csc(), lusol::ColumnSelection<Index>{sel, 1.0}); },
+        "selection out of range");
+    untouched("selection out of range");
+  }
+  // A failure after the validation leaves no factors: a duplicate entry is found
+  // by lu1fac and reported as std::invalid_argument.
+  {
+    Matrix D = A;
+    D.add(D.ti[0], D.tj[0], 2.0);
+    D.finish();
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(D.triplets()); },
+                                        "duplicate entry");
+    check(!f.has_factors() && !f.has_pivot_order(), "duplicate entry: no factors");
+  }
+}
+
+void test_option_timing() {
+  // A matrix and a column whose new diagonal is small but not tiny.
+  Matrix A;
+  A.m = A.n = 3;
+  A.add(0, 0, 1.0);
+  A.add(1, 1, 1.0);
+  A.add(2, 2, 1.0);
+  A.finish();
+  const std::vector<double> col{0.0, 1.0e-8, 0.0};
+  lusol::Factorization f;
+  (void)f.factorize(A.csc());
+  {  // singularity_tolerance: at the next update
+    lusol::Factorization g = f;
+    lusol::Options o = g.options();
+    o.singularity_tolerance = 1.0e-6;
+    o.relative_singularity_tolerance = 1.0e-6;
+    g.set_options(o);
+    const lusol::UpdateResult rg = g.replace_column(1, col);
+    lusol::Factorization h = f;
+    const lusol::UpdateResult rh = h.replace_column(1, col);
+    check(rh.rank_change == 0 && rg.rank_change == -1 && g.rank() == 2 && h.rank() == 3,
+          "singularity tolerances apply at the next update");
+  }
+  {  // pivoting, keep_factors, factor_tolerance: only at the next factorize
+    lusol::Options o = f.options();
+    o.pivoting = lusol::Pivoting::kComplete;
+    o.keep_factors = false;
+    o.factor_tolerance = 4.0;
+    o.max_search_columns = 2;
+    lusol::Factorization g = f;
+    g.set_options(o);
+    check(g.has_factors() && logical(g) == logical(f), "factorize options do not touch the factors");
+    check(g.replace_column(0, std::vector<double>{2.0, 0.0, 0.0}).status ==
+              lusol::UpdateStatus::kOk && g.has_factors(),
+          "keep_factors = false does not take away existing factors");
+    (void)g.factorize(A.csc());
+    check(!g.has_factors() && g.has_pivot_order(), "applied at the next factorize");
+  }
+  {  // solve_zero_tolerance: at the next solve
+    lusol::Factorization g = f;
+    std::vector<double> b{1.0e-14, 0.0, 0.0}, x(3), y(3);
+    (void)g.solve(b, x);
+    lusol::Options o = g.options();
+    o.solve_zero_tolerance = 1.0e-12;
+    g.set_options(o);
+    (void)g.solve(b, y);
+    check(x[0] == 1.0e-14 && y[0] == 0.0, "solve_zero_tolerance applies at the next solve");
+  }
+  {  // refactorization policy: immediately
+    lusol::Factorization g = f;
+    (void)g.replace_column(0, std::vector<double>{2.0, 0.0, 0.0});
+    check(!g.refactorization_advice().due(), "no advice yet");
+    lusol::Options o = g.options();
+    o.refactorization.max_updates = 1;
+    g.set_options(o);
+    check(g.refactorization_advice().has(lusol::RefactorizationReason::kUpdateCount),
+          "policy applies immediately");
+  }
+}
+
+void test_negative_workspace() {
+  check_throws<std::invalid_argument>([] { lusol::SolveWorkspace ws(-1); },
+                                      "SolveWorkspace(-1)");
+  lusol::SolveWorkspace ws(3);
+  check_throws<std::invalid_argument>([&] { ws.resize(-5); }, "resize(-5)");
+  check(ws.size() == 3, "a rejected resize changes nothing");
+  check_throws<std::invalid_argument>(
+      [] { lusol::SolveWorkspace w(std::numeric_limits<Index>::min()); }, "SolveWorkspace(min)");
+  lusol::SolveWorkspace zero(0);
+  check(zero.size() == 0, "SolveWorkspace(0)");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1788,6 +2174,12 @@ int main(int argc, char** argv) {
   test_update_semantics();
   test_update_counterexamples();
   test_refactorization_advice();
+  test_overlap_and_own_storage();
+  test_update_non_finite();
+  test_fill_advice_counts_u();
+  test_factorize_failure_states();
+  test_option_timing();
+  test_negative_workspace();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -9,9 +9,11 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "factorization_impl.hpp"
@@ -58,8 +60,6 @@ void validate(const Options& o) {
                "refactorization.max_fill_ratio (>= 1, may be infinite)");
 }
 
-// x * factor rounded up, saturated.
-std::int64_t scaled(std::int64_t x, double factor) {
 // True if the byte ranges [a, a+na) and [b, b+nb) share an address.
 bool overlaps(const void* a, std::size_t na, const void* b, std::size_t nb) noexcept {
   if (na == 0 || nb == 0) return false;
@@ -79,12 +79,21 @@ bool all_finite(std::span<const double> v) noexcept {
   return true;
 }
 
+// x * factor rounded up, saturated.
+std::int64_t scaled(std::int64_t x, double factor) {
   const double y = std::ceil(static_cast<double>(x) * factor);
   if (!(y < 9.0e18)) return std::numeric_limits<std::int64_t>::max() / 2;
   return static_cast<std::int64_t>(y);
 }
 
 }  // namespace
+
+SolveWorkspace::SolveWorkspace(Index size) { resize(size); }
+
+void SolveWorkspace::resize(Index size) {
+  if (size < 0) bad("SolveWorkspace: negative size");
+  buffer_.resize(static_cast<std::size_t>(size));
+}
 
 std::uint64_t detail::next_stamp() noexcept {
   return g_stamp.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -133,15 +142,6 @@ void Factorization::Impl::load_parameters() {
   parmlu[7] = opt.density_dense;
 }
 
-void Factorization::Impl::forget() noexcept {
-  state = State::kNone;
-  stamp = detail::next_stamp();
-}
-
-template <class Fill>
-FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fill&& fill) {
-  forget();
-  m = 0;
 bool Factorization::Impl::owns(const void* ptr, std::size_t bytes) const noexcept {
   const auto in = [&](const auto& v) {
     return overlaps(ptr, bytes, v.data(), v.size() * sizeof(typename std::decay_t<decltype(v)>::value_type));
@@ -170,6 +170,15 @@ Index Factorization::Impl::u_count() const noexcept {
   return u;
 }
 
+void Factorization::Impl::forget() noexcept {
+  state = State::kNone;
+  stamp = detail::next_stamp();
+}
+
+template <class Fill>
+FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fill&& fill) {
+  forget();
+  m = 0;
   n = 0;
   lena = 0;
   attempts = 0;
@@ -214,7 +223,7 @@ Index Factorization::Impl::u_count() const noexcept {
       case 0:
       case 1:
         state = opt.keep_factors ? State::kFactors : State::kOrderOnly;
-        fill0 = luparm[22] + luparm[23];
+        fill0 = luparm[22] + (opt.keep_factors ? u_count() : luparm[23]);
         return full_rank() ? FactorStatus::kOk : FactorStatus::kSingular;
       case 7: {
         if (cap > 0 && len >= cap) return FactorStatus::kOutOfStorage;
@@ -327,17 +336,16 @@ Index check_csc_column(const CscView<I>& A, Index c) {
 
 template <InputIndex I>
 FactorStatus Factorization::factorize(const CscView<I>& A) {
+  Impl& s = *impl_;
+  s.reject_own_csc(A);
   check_csc_frame(A);
   if (A.cols < 1) bad("factorize: dimensions (cols >= 1)");
   std::int64_t nelem = 0;
   for (Index c = 0; c < A.cols; ++c) nelem += check_csc_column(A, c);
-  Impl& s = *impl_;
   return s.run(A.rows, A.cols, nelem, [&] {
     std::int64_t l = 0;
     for (Index c = 0; c < A.cols; ++c) {
       const Index l2 = A.col_start[static_cast<std::size_t>(c + 1)];
-  Impl& s = *impl_;
-  s.reject_own_csc(A);
       for (Index t = A.col_start[static_cast<std::size_t>(c)]; t < l2; ++t, ++l) {
         s.a[l] = A.values[static_cast<std::size_t>(t)];
         s.indc[l] = A.row_index[static_cast<std::size_t>(t)];
@@ -349,6 +357,9 @@ FactorStatus Factorization::factorize(const CscView<I>& A) {
 
 template <InputIndex I>
 FactorStatus Factorization::factorize(const CscView<I>& A, const ColumnSelection<I>& sel) {
+  Impl& s = *impl_;
+  s.reject_own_csc(A);
+  s.reject_own(sel.columns.data(), sel.columns.size_bytes(), "factorize: columns");
   check_csc_frame(A);
   const Index nb = static_cast<Index>(sel.columns.size());
   if (nb < 1) bad("factorize: empty column selection");
@@ -357,16 +368,12 @@ FactorStatus Factorization::factorize(const CscView<I>& A, const ColumnSelection
     const Index c = sel.columns[k];
     // c - A.cols cannot overflow: 0 <= A.cols <= c
     if (c < 0 || (c >= A.cols && c - A.cols >= A.rows))
-  Impl& s = *impl_;
-  s.reject_own_csc(A);
-  s.reject_own(sel.columns.data(), sel.columns.size_bytes(), "factorize: columns");
       bad("factorize: selected column " + std::to_string(c) + " out of range");
     nelem += c < A.cols ? check_csc_column(A, c) : 1;
     // a column selected many times counts every time
     if (nelem > (std::numeric_limits<std::int64_t>::max() >> 2))
       bad("factorize: too many entries in the selected columns");
   }
-  Impl& s = *impl_;
   return s.run(A.rows, nb, nelem, [&] {
     std::int64_t l = 0;
     for (Index k = 0; k < nb; ++k) {
@@ -390,6 +397,10 @@ FactorStatus Factorization::factorize(const CscView<I>& A, const ColumnSelection
 
 template <InputIndex I>
 FactorStatus Factorization::factorize(const TripletView<I>& A) {
+  Impl& s = *impl_;
+  s.reject_own(A.row_index.data(), A.row_index.size_bytes(), "factorize: row_index");
+  s.reject_own(A.col_index.data(), A.col_index.size_bytes(), "factorize: col_index");
+  s.reject_own(A.values.data(), A.values.size_bytes(), "factorize: values");
   if (A.rows < 1 || A.cols < 1) bad("factorize: dimensions (rows, cols >= 1)");
   const std::size_t nz = A.values.size();
   if (A.row_index.size() != nz || A.col_index.size() != nz)
@@ -397,13 +408,8 @@ FactorStatus Factorization::factorize(const TripletView<I>& A) {
   for (std::size_t l = 0; l < nz; ++l) {
     if (A.row_index[l] < 0 || A.row_index[l] >= A.rows || A.col_index[l] < 0 ||
         A.col_index[l] >= A.cols)
-  Impl& s = *impl_;
-  s.reject_own(A.row_index.data(), A.row_index.size_bytes(), "factorize: row_index");
-  s.reject_own(A.col_index.data(), A.col_index.size_bytes(), "factorize: col_index");
-  s.reject_own(A.values.data(), A.values.size_bytes(), "factorize: values");
       bad("factorize: entry " + std::to_string(l) + " has an index out of range");
   }
-  Impl& s = *impl_;
   return s.run(A.rows, A.cols, static_cast<std::int64_t>(nz), [&] {
     for (std::size_t l = 0; l < nz; ++l) {
       s.a[l] = A.values[l];
@@ -469,9 +475,7 @@ Statistics Factorization::statistics() const {
   t.growth = pl[15];
   t.l_nonzeros = lp[22];
   if (s.state == Impl::State::kFactors) {
-    Index u = 0;
-    for (Index k = 0; k < t.rank; ++k) u += s.lenr[static_cast<std::size_t>(s.p[k])];
-    t.u_nonzeros = u;
+    t.u_nonzeros = s.u_count();
   }
   t.updates = s.updates;
   t.compressions = lp[25];
@@ -505,10 +509,6 @@ void check_size(std::size_t got, Index want, const char* what) {
         std::to_string(want));
 }
 
-double* ws_buffer(SolveWorkspace& ws, Index size) {
-  if (ws.size() < size) ws.resize(size);
-  return detail::WorkspaceAccess::data(ws);
-}
 // Two spans of one call that the routine needs apart: any shared address throws.
 template <class T, class U>
 void require_disjoint(std::span<T> a, std::span<U> b, const char* what) {
@@ -516,6 +516,10 @@ void require_disjoint(std::span<T> a, std::span<U> b, const char* what) {
     bad(std::string(what) + ": the two vectors overlap (they must be separate memory)");
 }
 
+double* ws_buffer(SolveWorkspace& ws, Index size) {
+  if (ws.size() < size) ws.resize(size);
+  return detail::WorkspaceAccess::data(ws);
+}
 
 }  // namespace
 
@@ -542,93 +546,93 @@ SolveInfo Factorization::solve(std::span<const double> b, std::span<double> x) {
   s.require_factors();
   check_size(b.size(), s.m, "solve: b");
   check_size(x.size(), s.n, "solve: x");
+  s.reject_own(x.data(), x.size_bytes(), "solve: x");
   std::copy(b.begin(), b.end(), s.ws1.begin());
   return {s.lu6sol(5, s.ws1.data(), x.data(), s.opt.solve_zero_tolerance)};
 }
 
-  s.reject_own(x.data(), x.size_bytes(), "solve: x");
 SolveInfo Factorization::solve(std::span<const double> b, std::span<double> x,
                                SolveWorkspace& ws) const {
   const Impl& s = *impl_;
   s.require_factors();
   check_size(b.size(), s.m, "solve: b");
   check_size(x.size(), s.n, "solve: x");
+  s.reject_own(x.data(), x.size_bytes(), "solve: x");
   double* v = ws_buffer(ws, std::max(s.m, s.n));
   std::copy(b.begin(), b.end(), v);
   return {s.lu6sol(5, v, x.data(), s.opt.solve_zero_tolerance)};
 }
-  s.reject_own(x.data(), x.size_bytes(), "solve: x");
 
 SolveInfo Factorization::solve_transpose(std::span<const double> c, std::span<double> y) {
   Impl& s = *impl_;
   s.require_factors();
   check_size(c.size(), s.n, "solve_transpose: c");
   check_size(y.size(), s.m, "solve_transpose: y");
+  s.reject_own(y.data(), y.size_bytes(), "solve_transpose: y");
   std::copy(c.begin(), c.end(), s.ws1.begin());
   return {s.lu6sol(6, y.data(), s.ws1.data(), s.opt.solve_zero_tolerance)};
 }
 
-  s.reject_own(y.data(), y.size_bytes(), "solve_transpose: y");
 SolveInfo Factorization::solve_transpose(std::span<const double> c, std::span<double> y,
                                          SolveWorkspace& ws) const {
   const Impl& s = *impl_;
   s.require_factors();
   check_size(c.size(), s.n, "solve_transpose: c");
   check_size(y.size(), s.m, "solve_transpose: y");
+  s.reject_own(y.data(), y.size_bytes(), "solve_transpose: y");
   double* w = ws_buffer(ws, std::max(s.m, s.n));
   std::copy(c.begin(), c.end(), w);
   return {s.lu6sol(6, y.data(), w, s.opt.solve_zero_tolerance)};
 }
-  s.reject_own(y.data(), y.size_bytes(), "solve_transpose: y");
 
 void Factorization::solve_l(std::span<double> v) const {
   const Impl& s = *impl_;
   s.require_factors();
   check_size(v.size(), s.m, "solve_l: v");
+  s.reject_own(v.data(), v.size_bytes(), "solve_l: v");
   (void)s.lu6sol(1, v.data(), nullptr, s.opt.solve_zero_tolerance);
 }
 
 void Factorization::solve_l_transpose(std::span<double> v) const {
-  s.reject_own(v.data(), v.size_bytes(), "solve_l: v");
   const Impl& s = *impl_;
   s.require_factors();
   check_size(v.size(), s.m, "solve_l_transpose: v");
+  s.reject_own(v.data(), v.size_bytes(), "solve_l_transpose: v");
   (void)s.lu6sol(2, v.data(), nullptr, s.opt.solve_zero_tolerance);
 }
 
 SolveInfo Factorization::solve_u(std::span<const double> v, std::span<double> w) const {
-  s.reject_own(v.data(), v.size_bytes(), "solve_l_transpose: v");
   const Impl& s = *impl_;
   s.require_factors();
   check_size(v.size(), s.m, "solve_u: v");
   check_size(w.size(), s.n, "solve_u: w");
+  require_disjoint(v, w, "solve_u");
+  s.reject_own(w.data(), w.size_bytes(), "solve_u: w");
   // lu6sol mode 3 (lu6U) reads v and does not write it.
   return {s.lu6sol(3, const_cast<double*>(v.data()), w.data(), s.opt.solve_zero_tolerance)};
 }
 
-  require_disjoint(v, w, "solve_u");
-  s.reject_own(w.data(), w.size_bytes(), "solve_u: w");
 SolveInfo Factorization::solve_u_transpose(std::span<double> w, std::span<double> v) const {
   const Impl& s = *impl_;
   s.require_factors();
   check_size(w.size(), s.n, "solve_u_transpose: w");
   check_size(v.size(), s.m, "solve_u_transpose: v");
+  require_disjoint(w, v, "solve_u_transpose");
+  s.reject_own(w.data(), w.size_bytes(), "solve_u_transpose: w");
+  s.reject_own(v.data(), v.size_bytes(), "solve_u_transpose: v");
   return {s.lu6sol(4, v.data(), w.data(), s.opt.solve_zero_tolerance)};
 }
 
 void Factorization::solve_l(std::span<const double> a, LSolvedColumn& out) const {
-  require_disjoint(w, v, "solve_u_transpose");
-  s.reject_own(w.data(), w.size_bytes(), "solve_u_transpose: w");
-  s.reject_own(v.data(), v.size_bytes(), "solve_u_transpose: v");
   const Impl& s = *impl_;
   s.require_factors();
   check_size(a.size(), s.m, "solve_l: a");
+  if (overlaps(a.data(), a.size_bytes(), out.values_.data(), out.values_.size() * sizeof(double)))
+    bad("solve_l: a is the storage of out");
   out.values_.assign(a.begin(), a.end());
   out.stamp_ = 0;
   // As the update routines' own solve with L: zero tolerance drop_tolerance.
   (void)s.lu6sol(1, out.values_.data(), nullptr, s.opt.drop_tolerance);
-  if (overlaps(a.data(), a.size_bytes(), out.values_.data(), out.values_.size() * sizeof(double)))
-    bad("solve_l: a is the storage of out");
   out.stamp_ = s.stamp;
 }
 
@@ -637,61 +641,61 @@ void Factorization::multiply(std::span<const double> x, std::span<double> y) con
   s.require_factors();
   check_size(x.size(), s.n, "multiply: x");
   check_size(y.size(), s.m, "multiply: y");
+  require_disjoint(x, y, "multiply");
+  s.reject_own(y.data(), y.size_bytes(), "multiply: y");
   // lu6mul mode 5: v = L U w, w not altered.
   s.lu6mul(5, y.data(), const_cast<double*>(x.data()));
 }
 
-  require_disjoint(x, y, "multiply");
-  s.reject_own(y.data(), y.size_bytes(), "multiply: y");
 void Factorization::multiply_transpose(std::span<const double> y, std::span<double> x,
                                        SolveWorkspace& ws) const {
   const Impl& s = *impl_;
   s.require_factors();
   check_size(y.size(), s.m, "multiply_transpose: y");
   check_size(x.size(), s.n, "multiply_transpose: x");
+  s.reject_own(x.data(), x.size_bytes(), "multiply_transpose: x");
   double* v = ws_buffer(ws, std::max(s.m, s.n));
   std::copy(y.begin(), y.end(), v);
   s.lu6mul(6, v, x.data());  // mode 6: w = (L U)' v, v altered
 }
-  s.reject_own(x.data(), x.size_bytes(), "multiply_transpose: x");
 
 void Factorization::multiply_l(std::span<double> v) const {
   const Impl& s = *impl_;
   s.require_factors();
   check_size(v.size(), s.m, "multiply_l: v");
+  s.reject_own(v.data(), v.size_bytes(), "multiply_l: v");
   s.lu6mul(1, v.data(), nullptr);
 }
 
 void Factorization::multiply_l_transpose(std::span<double> v) const {
-  s.reject_own(v.data(), v.size_bytes(), "multiply_l: v");
   const Impl& s = *impl_;
   s.require_factors();
   check_size(v.size(), s.m, "multiply_l_transpose: v");
+  s.reject_own(v.data(), v.size_bytes(), "multiply_l_transpose: v");
   s.lu6mul(2, v.data(), nullptr);
 }
 
 void Factorization::multiply_u(std::span<const double> w, std::span<double> v) const {
-  s.reject_own(v.data(), v.size_bytes(), "multiply_l_transpose: v");
   const Impl& s = *impl_;
   s.require_factors();
   check_size(w.size(), s.n, "multiply_u: w");
   check_size(v.size(), s.m, "multiply_u: v");
+  require_disjoint(w, v, "multiply_u");
+  s.reject_own(v.data(), v.size_bytes(), "multiply_u: v");
   s.lu6mul(3, v.data(), const_cast<double*>(w.data()));  // mode 3: v = U w, w not altered
 }
 
 void Factorization::multiply_u_transpose(std::span<const double> v, std::span<double> w) const {
-  require_disjoint(w, v, "multiply_u");
-  s.reject_own(v.data(), v.size_bytes(), "multiply_u: v");
   const Impl& s = *impl_;
   s.require_factors();
   check_size(v.size(), s.m, "multiply_u_transpose: v");
   check_size(w.size(), s.n, "multiply_u_transpose: w");
+  require_disjoint(v, w, "multiply_u_transpose");
+  s.reject_own(w.data(), w.size_bytes(), "multiply_u_transpose: w");
   s.lu6mul(4, const_cast<double*>(v.data()), w.data());  // mode 4: w = U' v, v not altered
 }
 
 }  // namespace lusol
-  require_disjoint(v, w, "multiply_u_transpose");
-  s.reject_own(w.data(), w.size_bytes(), "multiply_u_transpose: w");
 
 // ---------------------------------------------------------------------------
 // Rank evidence and views of the factors
@@ -873,10 +877,6 @@ void check_spike(const LSolvedColumn& spike, std::uint64_t stamp, Index m, const
 }
 }  // namespace
 
-#define LUSOL_STATE                                                                           \
-  g.lena, s.luparm.data(), s.parmlu.data(), g.a, g.indc, g.indr, s.p.data(), s.q.data(),     \
-      s.lenc.data(), s.lenr.data(), s.locc.data(), s.locr.data()
-
 namespace {
 // Non-finite data: reported before anything is touched.
 UpdateResult non_finite() {
@@ -886,17 +886,21 @@ UpdateResult non_finite() {
 }
 }  // namespace
 
+#define LUSOL_STATE                                                                           \
+  g.lena, s.luparm.data(), s.parmlu.data(), g.a, g.indc, g.indr, s.p.data(), s.q.data(),     \
+      s.lenc.data(), s.lenr.data(), s.locc.data(), s.locr.data()
+
 UpdateResult Factorization::replace_column(Index j, std::span<const double> col) {
   Impl& s = *impl_;
   s.require_factors();
   if (j < 0 || j >= s.n) bad("replace_column: column out of range");
   check_size(col.size(), s.m, "replace_column: column");
+  s.reject_own(col.data(), col.size_bytes(), "replace_column: column");
+  if (!all_finite(col)) return non_finite();
   std::copy(col.begin(), col.end(), s.ws1.begin());
   return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
     detail::lu8rpc_t<true>(1, 1, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
                            diag, vnorm, &g);
-  s.reject_own(col.data(), col.size_bytes(), "replace_column: column");
-  if (!all_finite(col)) return non_finite();
   });
 }
 
@@ -905,11 +909,11 @@ UpdateResult Factorization::replace_column(Index j, const LSolvedColumn& spike) 
   s.require_factors();
   if (j < 0 || j >= s.n) bad("replace_column: column out of range");
   check_spike(spike, s.stamp, s.m, "replace_column");
+  if (!all_finite(spike.values())) return non_finite();
   std::copy(spike.values().begin(), spike.values().end(), s.ws1.begin());
   return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
     detail::lu8rpc_t<true>(1, 2, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
                            diag, vnorm, &g);
-  if (!all_finite(spike.values())) return non_finite();
   });
 }
 
@@ -917,12 +921,12 @@ UpdateResult Factorization::add_column(std::span<const double> col) {
   Impl& s = *impl_;
   s.require_factors();
   check_size(col.size(), s.m, "add_column: column");
+  s.reject_own(col.data(), col.size_bytes(), "add_column: column");
+  if (!all_finite(col)) return non_finite();
   try {
     s.ensure_dims(s.m, s.n + 1);
   } catch (...) {
     s.forget();
-  s.reject_own(col.data(), col.size_bytes(), "add_column: column");
-  if (!all_finite(col)) return non_finite();
     throw;
   }
   std::copy(col.begin(), col.end(), s.ws1.begin());
@@ -937,11 +941,11 @@ UpdateResult Factorization::add_column(const LSolvedColumn& spike) {
   Impl& s = *impl_;
   s.require_factors();
   check_spike(spike, s.stamp, s.m, "add_column");
+  if (!all_finite(spike.values())) return non_finite();
   try {
     s.ensure_dims(s.m, s.n + 1);
   } catch (...) {
     s.forget();
-  if (!all_finite(spike.values())) return non_finite();
     throw;
   }
   std::copy(spike.values().begin(), spike.values().end(), s.ws1.begin());
@@ -967,12 +971,12 @@ UpdateResult Factorization::add_row(std::span<const double> row) {
   Impl& s = *impl_;
   s.require_factors();
   check_size(row.size(), s.n, "add_row: row");
+  s.reject_own(row.data(), row.size_bytes(), "add_row: row");
+  if (!all_finite(row)) return non_finite();
   try {
     s.ensure_dims(s.m + 1, s.n);
   } catch (...) {
     s.forget();
-  s.reject_own(row.data(), row.size_bytes(), "add_row: row");
-  if (!all_finite(row)) return non_finite();
     throw;
   }
   std::copy(row.begin(), row.end(), s.ws1.begin());
@@ -989,12 +993,12 @@ UpdateResult Factorization::replace_row(Index i, std::span<const double> row) {
   s.require_factors();
   if (i < 0 || i >= s.m) bad("replace_row: row out of range");
   check_size(row.size(), s.n, "replace_row: row");
+  s.reject_own(row.data(), row.size_bytes(), "replace_row: row");
+  if (!all_finite(row)) return non_finite();
   std::copy(row.begin(), row.end(), s.ws3.begin());
   return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
     // mode1 = 1: the old row is computed from the factors (into ws1).
     detail::lu8rpr_t<true>(1, 1, s.m, s.n, i, s.ws2.data(), s.ws1.data(), s.ws3.data(),
-  s.reject_own(row.data(), row.size_bytes(), "replace_row: row");
-  if (!all_finite(row)) return non_finite();
                            LUSOL_STATE, inform, &g);
   });
 }
@@ -1014,13 +1018,13 @@ UpdateResult Factorization::rank_one_update(double beta, std::span<const double>
   s.require_factors();
   check_size(v.size(), s.m, "rank_one_update: v");
   check_size(w.size(), s.n, "rank_one_update: w");
+  s.reject_own(v.data(), v.size_bytes(), "rank_one_update: v");
+  s.reject_own(w.data(), w.size_bytes(), "rank_one_update: w");
+  if (!std::isfinite(beta) || !all_finite(v) || !all_finite(w)) return non_finite();
   std::copy(v.begin(), v.end(), s.ws2.begin());
   std::copy(w.begin(), w.end(), s.ws1.begin());
   return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
     detail::lu8mod_t<true>(1, s.m, s.n, beta, s.ws2.data(), s.ws1.data(), LUSOL_STATE, inform,
-  s.reject_own(v.data(), v.size_bytes(), "rank_one_update: v");
-  s.reject_own(w.data(), w.size_bytes(), "rank_one_update: w");
-  if (!std::isfinite(beta) || !all_finite(v) || !all_finite(w)) return non_finite();
                            &g);
   });
 }
@@ -1031,12 +1035,12 @@ UpdateResult Factorization::rank_one_update(double beta, const LSolvedColumn& y,
   s.require_factors();
   check_spike(y, s.stamp, s.m, "rank_one_update");
   check_size(w.size(), s.n, "rank_one_update: w");
+  s.reject_own(w.data(), w.size_bytes(), "rank_one_update: w");
+  if (!std::isfinite(beta) || !all_finite(y.values()) || !all_finite(w)) return non_finite();
   std::copy(y.values().begin(), y.values().end(), s.ws2.begin());
   std::copy(w.begin(), w.end(), s.ws1.begin());
   return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
     detail::lu8mod_t<true>(2, s.m, s.n, beta, s.ws2.data(), s.ws1.data(), LUSOL_STATE, inform,
-  s.reject_own(w.data(), w.size_bytes(), "rank_one_update: w");
-  if (!std::isfinite(beta) || !all_finite(y.values()) || !all_finite(w)) return non_finite();
                            &g);
   });
 }
@@ -1051,7 +1055,8 @@ RefactorizationAdvice Factorization::refactorization_advice() const noexcept {
   r.reasons = s.sticky;
   if (s.updates >= pol.max_updates)
     r.reasons |= static_cast<std::uint32_t>(RefactorizationReason::kUpdateCount);
-  const double fill = static_cast<double>(s.luparm[22] + s.luparm[23]);
+  // LUSOL's lenU (luparm[23]) can fall short after updates: count the entries.
+  const double fill = static_cast<double>(s.luparm[22] + s.u_count());
   if (fill > pol.max_fill_ratio * static_cast<double>(s.fill0))
     r.reasons |= static_cast<std::uint32_t>(RefactorizationReason::kFill);
   return r;

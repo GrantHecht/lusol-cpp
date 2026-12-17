@@ -307,8 +307,9 @@ class LSolvedColumn {
 class SolveWorkspace {
  public:
   SolveWorkspace() = default;
-  explicit SolveWorkspace(Index size) : buffer_(static_cast<std::size_t>(size)) {}
-  void resize(Index size) { buffer_.resize(static_cast<std::size_t>(size)); }
+  // size >= 0, else std::invalid_argument.
+  explicit SolveWorkspace(Index size);
+  void resize(Index size);
   Index size() const noexcept { return static_cast<Index>(buffer_.size()); }
 
  private:
@@ -332,10 +333,24 @@ class Factorization {
   Factorization(Factorization&&) noexcept;
   Factorization& operator=(Factorization&&) noexcept;
 
-  // Options. Validated (std::invalid_argument). They apply from the next call
-  // that uses them: update_tolerance and drop_tolerance from the next update,
-  // solve_zero_tolerance from the next solve, the rest from the next
-  // factorization; never to factors that exist.
+  // Options. Validated (std::invalid_argument); on an exception the options
+  // are unchanged. A change never alters factors that exist, and takes effect
+  // as follows (read at the time of the call named):
+  //   * pivoting, max_search_columns, keep_factors, factor_tolerance,
+  //     density_rows_off, density_dense: at the next factorize. (What a
+  //     factorization kept, keep_factors, stays what it was: has_factors()
+  //     does not change by set_options.)
+  //   * update_tolerance, drop_tolerance, singularity_tolerance,
+  //     relative_singularity_tolerance, compression_factor: at the next update.
+  //     drop_tolerance is also what solve_l(a, out) uses, at that call, and the
+  //     next factorize uses it as well.
+  //   * storage.initial_length, initial_factor: at the next factorize;
+  //     storage.growth_factor and storage.max_length: at the next factorize and
+  //     at every growth in an update.
+  //   * solve_zero_tolerance: at the next solve (solve, solve_transpose,
+  //     solve_l, solve_l_transpose, solve_u, solve_u_transpose).
+  //   * refactorization (the policy): immediately, at the next
+  //     refactorization_advice().
   const Options& options() const noexcept;
   void set_options(const Options& options);
 
@@ -421,6 +436,15 @@ class Factorization {
                             SolveWorkspace& ws) const;
 
   // Partial solves, in place or with the input overwritten, as in LUSOL.
+  // solve_l, solve_l_transpose, multiply_l and multiply_l_transpose work in
+  // place on their one vector. In every function with two vectors, other than
+  // solve and solve_transpose, the two must not share any address, not even
+  // partly (the routines read one while writing the other): std::invalid_argument
+  // is thrown, before anything is written. In solve(b, x), solve_transpose(c, y)
+  // and multiply_transpose(y, x, ws) the input is copied first, so the two may
+  // be the same vector, and may overlap. solve_l(a, out) needs a to be other
+  // than out.values(). A vector that is written must not point into this
+  // object's own storage (std::invalid_argument).
   // solve(b, x) is solve_l(b) followed by solve_u(b, x); solve_transpose(c, y)
   // is solve_u_transpose(c, y) followed by solve_l_transpose(y).
   void solve_l(std::span<double> v) const;            // v (m) := L^{-1} v
@@ -436,15 +460,6 @@ class Factorization {
   // ---- Products with the factors ------------------------------------------
   // With L*U, the matrix the factors represent (it differs from the input by
   // the dropped entries): y (m) = L U x (n); x (n) = (L U)' y (m).
-  // solve_l, solve_l_transpose, multiply_l and multiply_l_transpose work in
-  // place on their one vector. In every function with two vectors, other than
-  // solve and solve_transpose, the two must not share any address, not even
-  // partly (the routines read one while writing the other): std::invalid_argument
-  // is thrown, before anything is written. In solve(b, x), solve_transpose(c, y)
-  // and multiply_transpose(y, x, ws) the input is copied first, so the two may
-  // be the same vector, and may overlap. solve_l(a, out) needs a to be other
-  // than out.values(). A vector that is written must not point into this
-  // object's own storage (std::invalid_argument).
   void multiply(std::span<const double> x, std::span<double> y) const;
   void multiply_transpose(std::span<const double> y, std::span<double> x,
                           SolveWorkspace& ws) const;
