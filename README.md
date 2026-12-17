@@ -406,10 +406,75 @@ C++ interface) are complete.**
   `U` held entries in column `jrep`.
 * The repository's tests pass, also under AddressSanitizer and
   UndefinedBehaviorSanitizer, and the comparison runs are clean under both.
-* Speed: the earlier comparison with the reference was invalid (its
-  factorizations of the larger matrices ran out of storage, so the timed
-  solves and updates ran on incomplete factors); the measurement is being
-  repeated.
+* Speed: see [Performance](#performance).
+
+## Performance
+
+Timings against the reference Fortran LUSOL (`e35b66d`, with the corrections
+listed under [Differences from LUSOL](#differences-from-lusol) applied to it),
+for the routines (`lusol::raw`) as of this version. The comparison harness is
+not part of this repository; it was run outside it.
+
+Setup: AMD Ryzen 7 5800X3D, Linux, GCC 16.2.1 and Clang 22.1.8 for the C++,
+GFortran 16.2.1 for the reference; Release, `-O3 -DNDEBUG` (Fortran `-O3`),
+no `-march`, `-ffp-contract=off` on both sides; one thread, the machine
+otherwise idle. Matrices: 19, each factorized with threshold partial and
+threshold rook pivoting (38 cases): 9 from the SuiteSparse Matrix Collection
+(`gre_1107`, `jpwh_991`, `sherman4`, `epb1`, `memplus`, `poli_large`,
+`onetone1`, `bcircuit`, `epb3`), 9 generated sparse bases of the kind that
+arise in linear programming (three each of order 1000, 10000 and 50000) and
+one generated matrix with heavy fill (order 10000). Each case times the
+factorization, 40 solves (20 with `A`, 20 with `A'`) and 100 column
+replacements, each followed by a solve. The port and the reference run in the
+same process on the same input, interleaved; every time is the minimum of 7
+repetitions. The cases are grouped by kind of matrix, order and pivoting (14
+groups); the table gives the geometric mean over the groups of the median
+over a group of (port time / reference time), so below 1 means the port is
+faster. Every run first checks that the port's factors, every solve and the
+state after the updates are bitwise equal to the reference's, and that the
+backward errors are at most `1e-6`.
+
+| port time / reference time | factorize | solve | update |
+|----------------------------|----------:|------:|-------:|
+| GCC                        |     0.967 | 0.994 |  0.992 |
+| Clang                      |     0.994 | 1.001 |  0.984 |
+
+Over the 14 groups the medians lie between 0.92 and 1.05 for factorization,
+0.96 and 1.04 for solves, and 0.91 and 1.06 for updates. The weak spot is
+updates on the LP-type bases of order 10000: the port is 4 to 6 % slower than
+the reference there (group medians 1.057 and 1.052 with GCC, 1.062 and 1.041
+with Clang). Updates on the other groups are between 0.91 and 1.02 of the
+reference, with both compilers. The solves on the LP bases of order 10000 with
+GCC are 2 to 4 % slower (1.018 and 1.044) and, with Clang, the solves on the
+real matrices of order 10000 are 2 to 3 % slower (1.025 and 1.031); the other
+solve groups are within 3 % of the reference or faster. Factorizations are
+slower than the reference only with Clang, by up to 5 %: the largest are the
+heavy-fill matrix with rook pivoting (1.046) and the LP bases of order 50000
+(1.028 and 1.035). All timings are from one machine and one run of each case;
+they say little about other machines or compilers. Repeated builds of the same
+code vary by several percent on this machine (a comparison of two builds of
+identical code gave 0.97 to 0.99 for updates and 0.90 to 0.95 for solves at
+order 10000), so differences of a few percent are not significant.
+
+The class `lusol::Factorization` adds checks of its own (sizes, finiteness
+of the input, overlap of vectors). Against the routines it calls, in the same
+process on the same inputs, the ratio class time / routine time was measured
+with GCC on the 12 cases of LP bases of order 1000 and 10000 (two pivoting
+rules, three matrices each), not on all 38: every time is the minimum of 27
+repetitions (3 rounds of 9). The geometric mean over the 12 cases is 1.011 for
+factorization (range 0.993 to 1.032), 1.016 for solves (0.976 to 1.043) and
+1.037 for updates (1.014 to 1.067). The update overhead is 1.055 at order 1000
+and 1.020 at order 10000 (geometric means over 6 cases each). The solutions of
+the class and of the routines were identical in every case.
+
+Accuracy: the largest backward error over the checked solves was below
+`1e-10` in 35 of the 38 cases. The others are `epb1` (9.7e-09 after the
+factorization and 8.7e-09 after the updates with threshold partial pivoting;
+4.7e-11 and 4.5e-10 with rook pivoting) and `epb3` with threshold partial
+pivoting: 7.8e-07 after the factorization and 7.1e-07 after the updates
+(3.6e-11 and 6.2e-11 with rook pivoting). The reference gives the same
+factors and solves bit for bit, so these come from the matrices and the
+pivoting rule, not from the port.
 
 ## License
 

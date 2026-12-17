@@ -443,9 +443,10 @@ class Factorization {
   // share any address, not even partly (the routines read one while writing the
   // other): std::invalid_argument is thrown, before anything is written. In
   // solve(b, x), solve_transpose(c, y) and multiply_transpose(y, x, ws) the
-  // input is copied first, so the two may be the same vector, and may overlap. solve_l(a, out) needs a to be other
-  // than out.values(). A vector that is written must not point into this
-  // object's own storage (std::invalid_argument).
+  // input is copied first, so the two may be the same vector, and may overlap.
+  // solve_l(a, out) needs a to be other than out.values(). A vector that is
+  // written must not point into this object's own storage
+  // (std::invalid_argument).
   // solve(b, x) is solve_l(b) followed by solve_u(b, x); solve_transpose(c, y)
   // is solve_u_transpose(c, y) followed by solve_l_transpose(y).
   void solve_l(std::span<double> v) const;            // v (m) := L^{-1} v
@@ -473,10 +474,10 @@ class Factorization {
   // Each needs has_factors(). The data is copied before anything changes: an
   // input that points into this object's own storage (a view of u_row(), for
   // example) throws std::invalid_argument, and non-finite data returns
-  // UpdateStatus::kNonFiniteInput with the factors untouched. Storage grows inside the update when needed
-  // (StorageOptions); the result does not depend on it. On kOutOfStorage, and
-  // if std::bad_alloc is thrown, the object holds no factors (copy the object
-  // first to be able to go back).
+  // UpdateStatus::kNonFiniteInput with the factors untouched. Storage grows
+  // inside the update when needed (StorageOptions); the result does not depend
+  // on it. On kOutOfStorage, and if std::bad_alloc is thrown, the object holds
+  // no factors (copy the object first to be able to go back).
   // Column j := a (m), or := the column whose L^{-1} a is `spike`.
   UpdateResult replace_column(Index j, std::span<const double> a);
   UpdateResult replace_column(Index j, const LSolvedColumn& spike);

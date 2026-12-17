@@ -1986,6 +1986,101 @@ void test_update_non_finite() {
   check(x[0] == 3.0 && x[1] == 4.0, "identity still solves");
 }
 
+// Non-finite update data is copied into a workspace before the check completes. An object
+// that was given such data (the only non-finite entry first, in the middle, or last) must
+// return kNonFiniteInput with its factors untouched, and then give bitwise the results of an
+// object that never saw it: a valid update, a solve, a transposed solve and a factorization.
+void test_update_non_finite_leaves_no_trace() {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  const Index m = 7;
+  Matrix A = random_matrix(m, m, 3, 1.0);
+  Matrix B = random_matrix(m + 2, m + 2, 3, 1.0);
+  std::vector<double> good(static_cast<std::size_t>(m));
+  for (Index i = 0; i < m; ++i) good[static_cast<std::size_t>(i)] = 0.5 + urand() + (i == 2 ? 2.0 : 0.0);
+  std::vector<double> rhs(static_cast<std::size_t>(m)), rhs_b(static_cast<std::size_t>(m + 2));
+  for (double& v : rhs) v = urand() - 0.5;
+  for (double& v : rhs_b) v = urand() - 0.5;
+
+  const auto bits_equal = [](const std::vector<double>& a, const std::vector<double>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t t = 0; t < a.size(); ++t)
+      if (!same_bits(a[t], b[t])) return false;
+    return true;
+  };
+  // After the refusal: f (saw the bad data) and g (never did) must agree bit for bit.
+  const auto same_results = [&](lusol::Factorization& f, lusol::Factorization& g,
+                                const std::string& what) {
+    check(logical(f) == logical(g), what + ": factors untouched");
+    // A valid update, by column, by a column solved with L, and by row.
+    check(f.replace_column(1, good).status == g.replace_column(1, good).status &&
+              logical(f) == logical(g),
+          what + ": valid replace_column");
+    lusol::LSolvedColumn sf, sg;
+    f.solve_l(good, sf);
+    g.solve_l(good, sg);
+    check(f.replace_column(3, sf).status == g.replace_column(3, sg).status &&
+              logical(f) == logical(g),
+          what + ": valid replace_column with a spike");
+    check(f.replace_row(4, good).status == g.replace_row(4, good).status &&
+              logical(f) == logical(g),
+          what + ": valid replace_row");
+    std::vector<double> xf(static_cast<std::size_t>(m)), xg(static_cast<std::size_t>(m));
+    (void)f.solve(rhs, xf);
+    (void)g.solve(rhs, xg);
+    check(bits_equal(xf, xg), what + ": solve");
+    (void)f.solve_transpose(rhs, xf);
+    (void)g.solve_transpose(rhs, xg);
+    check(bits_equal(xf, xg), what + ": solve_transpose");
+    // A factorization of another size on the same objects.
+    check(f.factorize(B.csc()) == g.factorize(B.csc()) && logical(f) == logical(g),
+          what + ": factorize");
+    std::vector<double> yf(static_cast<std::size_t>(m + 2)), yg(static_cast<std::size_t>(m + 2));
+    (void)f.solve(rhs_b, yf);
+    (void)g.solve(rhs_b, yg);
+    check(bits_equal(yf, yg), what + ": solve after factorize");
+  };
+
+  const Index positions[3] = {0, m / 2, m - 1};
+  const char* pos_name[3] = {"first", "middle", "last"};
+  const double bad_values[2] = {nan, inf};
+  for (int pi = 0; pi < 3; ++pi) {
+    for (int bv = 0; bv < 2; ++bv) {
+      for (int op = 0; op < 3; ++op) {
+        const char* op_name[3] = {"replace_column", "replace_column spike", "replace_row"};
+        const std::string what = std::string(op_name[op]) + ", " + pos_name[pi] +
+                                 (bv == 0 ? " entry NaN" : " entry Inf");
+        lusol::Factorization f, g;
+        (void)f.factorize(A.csc());
+        (void)g.factorize(A.csc());
+        // One clean update on both, so that the factors have a history.
+        check(f.replace_column(0, good).status == g.replace_column(0, good).status,
+              what + ": clean update before");
+        std::vector<double> bad = good;
+        bad[static_cast<std::size_t>(positions[pi])] = bad_values[bv];
+        const Index upd = f.statistics().updates;
+        lusol::UpdateResult r;
+        if (op == 0) {
+          r = f.replace_column(2, bad);
+        } else if (op == 1) {
+          lusol::LSolvedColumn spike;
+          f.solve_l(bad, spike);
+          bool nonfinite = false;
+          for (double v : spike.values()) nonfinite = nonfinite || !std::isfinite(v);
+          check(nonfinite, what + ": the spike holds the non-finite value");
+          r = f.replace_column(2, spike);
+        } else {
+          r = f.replace_row(2, bad);
+        }
+        check(r.status == lusol::UpdateStatus::kNonFiniteInput && r.rank_change == 0 &&
+                  f.statistics().updates == upd,
+              what + ": kNonFiniteInput");
+        same_results(f, g, what);
+      }
+    }
+  }
+}
+
 void test_fill_advice_counts_u() {
   using R = lusol::RefactorizationReason;
   lusol::Options o;
@@ -2193,6 +2288,7 @@ int main(int argc, char** argv) {
   test_refactorization_advice();
   test_overlap_and_own_storage();
   test_update_non_finite();
+  test_update_non_finite_leaves_no_trace();
   test_fill_advice_counts_u();
   test_factorize_failure_states();
   test_option_timing();
