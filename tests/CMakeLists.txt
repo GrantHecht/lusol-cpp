@@ -10,6 +10,16 @@ target_link_libraries(lusol_factorization_tests PRIVATE lusol::lusol Threads::Th
 target_compile_features(lusol_factorization_tests PRIVATE cxx_std_20)
 add_test(NAME lusol_factorization_tests COMMAND lusol_factorization_tests)
 
+# std::bad_alloc: a test executable of its own, because it replaces operator new.
+# Not built with ThreadSanitizer (its runtime defines operator new too); the test
+# is single-threaded.
+if(NOT CMAKE_CXX_FLAGS MATCHES "fsanitize=thread")
+  add_executable(lusol_allocation_failure_tests test_allocation_failure.cpp)
+  target_link_libraries(lusol_allocation_failure_tests PRIVATE lusol::lusol)
+  target_compile_features(lusol_allocation_failure_tests PRIVATE cxx_std_20)
+  add_test(NAME lusol_allocation_failure_tests COMMAND lusol_allocation_failure_tests)
+endif()
+
 # The tests redo some of the library's arithmetic and compare bitwise, so they
 # are built without contraction too (as the library).
 if(NOT MSVC)
