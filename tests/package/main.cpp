@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR BSD-3-Clause
-// Consumer of the installed package: factorize a 2 x 2 matrix, check the
-// rank and the permutations, and solve A x = b.
+// Consumer of the installed package: factorize a 2 x 2 matrix with the
+// routines and with the class, check the rank and the permutations, and
+// solve A x = b.
 #include <cmath>
 #include <vector>
 
+#include "lusol/lusol.hpp"
 #include "lusol/routines.hpp"
 
 int main() {
@@ -38,5 +40,12 @@ int main() {
                 indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
                 locc.data(), locr.data(), inform);
   if (inform != 0 || std::abs(x[0] - 1.0) > 1e-14 || std::abs(x[1] - 1.0) > 1e-14) return 3;
+  // The class: the same matrix in triplets.
+  const std::vector<Index> ti = {0, 1, 1}, tj = {0, 0, 1};
+  const std::vector<double> tv = {2.0, 1.0, 3.0};
+  lusol::Factorization lu;
+  if (lu.factorize(lusol::TripletView<Index>{m, n, ti, tj, tv}) != lusol::FactorStatus::kOk)
+    return 4;
+  if (lu.rank() != 2) return 5;
   return 0;
 }

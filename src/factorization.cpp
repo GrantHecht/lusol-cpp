@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: MIT OR BSD-3-Clause
+// Copyright (c) 2026 Grant Hecht (C++ port)
+//
+// lusol::Factorization: an object that owns LUSOL's storage and calls the
+// routines of lusol/routines.hpp.
+#include "lusol/lusol.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "factorization_impl.hpp"
+
+namespace lusol {
+
+namespace {
+
+[[noreturn]] void bad(const std::string& what) { throw std::invalid_argument("lusol: " + what); }
+[[noreturn]] void misuse(const std::string& what) { throw std::logic_error("lusol: " + what); }
+
+std::atomic<std::uint64_t> g_stamp{0};
+
+void check_option(bool ok, const char* name) {
+  if (!ok) bad(std::string("invalid option ") + name);
+}
+
+void validate(const Options& o) {
+  const auto finite_at_least = [](double x, double lo) { return std::isfinite(x) && x >= lo; };
+  check_option(o.pivoting == Pivoting::kPartial || o.pivoting == Pivoting::kRook ||
+                   o.pivoting == Pivoting::kComplete || o.pivoting == Pivoting::kSymmetric,
+               "pivoting");
+  check_option(o.max_search_columns >= 1, "max_search_columns (>= 1)");
+  check_option(finite_at_least(o.factor_tolerance, 1.0), "factor_tolerance (finite, >= 1)");
+  check_option(finite_at_least(o.update_tolerance, 1.0), "update_tolerance (finite, >= 1)");
+  check_option(finite_at_least(o.drop_tolerance, 0.0), "drop_tolerance (finite, >= 0)");
+  check_option(finite_at_least(o.singularity_tolerance, 0.0),
+               "singularity_tolerance (finite, >= 0)");
+  check_option(finite_at_least(o.relative_singularity_tolerance, 0.0),
+               "relative_singularity_tolerance (finite, >= 0)");
+  check_option(finite_at_least(o.compression_factor, 0.0), "compression_factor (finite, >= 0)");
+  check_option(finite_at_least(o.density_rows_off, 0.0), "density_rows_off (finite, >= 0)");
+  check_option(finite_at_least(o.density_dense, 0.0), "density_dense (finite, >= 0)");
+  check_option(finite_at_least(o.solve_zero_tolerance, 0.0),
+               "solve_zero_tolerance (finite, >= 0)");
+  check_option(o.storage.initial_length >= 0, "storage.initial_length (>= 0)");
+  check_option(finite_at_least(o.storage.initial_factor, 1.0),
+               "storage.initial_factor (finite, >= 1)");
+  check_option(finite_at_least(o.storage.growth_factor, 1.0),
+               "storage.growth_factor (finite, >= 1)");
+  check_option(o.storage.max_length >= 0, "storage.max_length (>= 0)");
+  check_option(o.refactorization.max_updates >= 1, "refactorization.max_updates (>= 1)");
+  check_option(o.refactorization.max_fill_ratio >= 1.0,
+               "refactorization.max_fill_ratio (>= 1, may be infinite)");
+}
+
+// x * factor rounded up, saturated.
+std::int64_t scaled(std::int64_t x, double factor) {
+  const double y = std::ceil(static_cast<double>(x) * factor);
+  if (!(y < 9.0e18)) return std::numeric_limits<std::int64_t>::max() / 2;
+  return static_cast<std::int64_t>(y);
+}
+
+}  // namespace
+
+std::uint64_t detail::next_stamp() noexcept {
+  return g_stamp.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+// ---------------------------------------------------------------------------
+// Impl helpers
+// ---------------------------------------------------------------------------
+
+void Factorization::Impl::ensure_dims(Index mm, Index nn) {
+  const auto grow = [](auto& v, Index k) {
+    if (static_cast<Index>(v.size()) < k) v.resize(static_cast<std::size_t>(k));
+  };
+  for (auto* v : {&p, &lenr, &locr, &iqloc, &ipinv}) grow(*v, mm);
+  for (auto* v : {&q, &lenc, &locc, &iploc, &iqinv}) grow(*v, nn);
+  grow(w, nn);
+  grow(ws1, std::max(mm, nn) + 1);
+  grow(ws2, std::max(mm, nn) + 1);
+}
+
+void Factorization::Impl::ensure_storage(std::int64_t len) {
+  if (static_cast<std::int64_t>(a.size()) >= len) return;
+  // All three or none (strong guarantee on std::bad_alloc).
+  std::vector<double> a2(static_cast<std::size_t>(len));
+  std::vector<Index> c2(static_cast<std::size_t>(len)), r2(static_cast<std::size_t>(len));
+  std::copy(a.begin(), a.end(), a2.begin());
+  std::copy(indc.begin(), indc.end(), c2.begin());
+  std::copy(indr.begin(), indr.end(), r2.begin());
+  a.swap(a2);
+  indc.swap(c2);
+  indr.swap(r2);
+}
+
+void Factorization::Impl::load_parameters() {
+  luparm[2] = opt.max_search_columns;
+  luparm[5] = static_cast<Index>(opt.pivoting);
+  luparm[7] = opt.keep_factors ? 1 : 0;
+  parmlu[0] = opt.factor_tolerance;
+  parmlu[1] = opt.update_tolerance;
+  parmlu[2] = opt.drop_tolerance;
+  parmlu[3] = opt.singularity_tolerance;
+  parmlu[4] = opt.relative_singularity_tolerance;
+  parmlu[5] = opt.compression_factor;
+  parmlu[6] = opt.density_rows_off;
+  parmlu[7] = opt.density_dense;
+}
+
+void Factorization::Impl::forget() noexcept {
+  state = State::kNone;
+  stamp = detail::next_stamp();
+}
+
+template <class Fill>
+FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fill&& fill) {
+  forget();
+  m = 0;
+  n = 0;
+  lena = 0;
+  attempts = 0;
+  growths = 0;
+  updates = 0;
+  sticky = 0;
+  luparm.fill(0);
+  parmlu.fill(0.0);
+  ensure_dims(mm, nn);
+  m = mm;
+  n = nn;
+
+  // The least length lu1fac accepts: the entries, and TRP/TCP's workspace.
+  const std::int64_t extra = opt.pivoting == Pivoting::kRook       ? m
+                             : opt.pivoting == Pivoting::kComplete ? n
+                                                                   : 0;
+  const std::int64_t least = std::max<std::int64_t>({nelem, extra + 1, 1});
+  std::int64_t len = 0;
+  if (opt.storage.initial_length > 0) {
+    len = opt.storage.initial_length;
+  } else {
+    len = std::max<std::int64_t>(
+        {scaled(nelem, opt.storage.initial_factor) + 2 * (m + n), 10 * m, 10 * n, 10000});
+  }
+  len = std::max(len, least);
+  const std::int64_t cap = opt.storage.max_length;
+  if (cap > 0) len = std::min(len, cap);
+  for (;;) {
+    if (len < least) return FactorStatus::kOutOfStorage;
+    ensure_storage(len);
+    fill();
+    load_parameters();
+    Index inform = 0;
+    ++attempts;
+    lena = len;
+    raw::lu1fac(m, n, nelem, len, luparm.data(), parmlu.data(), a.data(), indc.data(),
+                indr.data(), p.data(), q.data(), lenc.data(), lenr.data(), locc.data(),
+                locr.data(), iploc.data(), iqloc.data(), ipinv.data(), iqinv.data(), w.data(),
+                inform);
+    switch (inform) {
+      case 0:
+      case 1:
+        state = opt.keep_factors ? State::kFactors : State::kOrderOnly;
+        fill0 = luparm[22] + luparm[23];
+        return full_rank() ? FactorStatus::kOk : FactorStatus::kSingular;
+      case 7: {
+        if (cap > 0 && len >= cap) return FactorStatus::kOutOfStorage;
+        std::int64_t next = std::max<std::int64_t>(
+            {scaled(len, opt.storage.growth_factor), luparm[12], len + 1});
+        if (cap > 0) next = std::min(next, cap);
+        len = next;
+        continue;
+      }
+      case 3:
+        bad("factorize: an index is out of range");
+      case 4:
+        bad("factorize: duplicate (row, column) entry");
+      case 9:
+        return FactorStatus::kNoDiagonalPivot;
+      case 11:
+        return FactorStatus::kNonFiniteInput;
+      default:
+        throw std::runtime_error("lusol: factorize: lu1fac failed (inform " +
+                                 std::to_string(inform) + ")");
+    }
+  }
+}
+
+// rank == min(m, n) and no diagonal within the rank flagged. lu1fac flags every
+// column beyond the rank, so the flagged columns within it are nsing - (n - nrank).
+bool Factorization::Impl::full_rank() const noexcept {
+  const Index nrank = luparm[15], nsing = luparm[10];
+  return nrank == std::min(m, n) && nsing - (n - nrank) == 0;
+}
+
+void Factorization::Impl::require_order() const {
+  if (state == State::kNone) misuse("no factorization (factorize first, or it failed)");
+}
+
+void Factorization::Impl::require_factors() const {
+  if (state == State::kFactors) return;
+  if (state == State::kOrderOnly)
+    misuse("the factors were not kept (Options::keep_factors was false at factorize)");
+  misuse("no factors (factorize first, or the factorization or an update failed)");
+}
+
+// ---------------------------------------------------------------------------
+// Construction, options
+// ---------------------------------------------------------------------------
+
+Factorization::Factorization(const Options& options) {
+  validate(options);
+  impl_ = std::make_unique<Impl>();
+  impl_->opt = options;
+  impl_->stamp = detail::next_stamp();
+}
+Factorization::~Factorization() = default;
+Factorization::Factorization(const Factorization& o)
+    : impl_(o.impl_ ? std::make_unique<Impl>(*o.impl_) : nullptr) {}
+Factorization& Factorization::operator=(const Factorization& o) {
+  if (this != &o) impl_ = o.impl_ ? std::make_unique<Impl>(*o.impl_) : nullptr;
+  return *this;
+}
+Factorization::Factorization(Factorization&&) noexcept = default;
+Factorization& Factorization::operator=(Factorization&&) noexcept = default;
+
+const Options& Factorization::options() const noexcept { return impl_->opt; }
+
+void Factorization::set_options(const Options& options) {
+  validate(options);
+  impl_->opt = options;
+}
+
+void Factorization::reserve(Index rows, Index cols, std::int64_t storage_length) {
+  if (rows < 0 || cols < 0 || storage_length < 0) bad("reserve: negative size");
+  impl_->ensure_dims(rows, cols);
+  impl_->ensure_storage(storage_length);
+}
+
+// ---------------------------------------------------------------------------
+// Factorize
+// ---------------------------------------------------------------------------
+
+namespace {
+
+template <InputIndex I>
+void check_csc_frame(const CscView<I>& A) {
+  if (A.rows < 1 || A.cols < 0) bad("factorize: dimensions (rows >= 1, cols >= 0)");
+  if (static_cast<Index>(A.col_start.size()) != A.cols + 1)
+    bad("factorize: col_start must have cols + 1 entries");
+  if (A.col_start[0] != 0) bad("factorize: col_start[0] must be 0");
+}
+
+// Checks column c of a CSC view; returns its number of entries.
+template <InputIndex I>
+Index check_csc_column(const CscView<I>& A, Index c) {
+  const Index l1 = A.col_start[static_cast<std::size_t>(c)];
+  const Index l2 = A.col_start[static_cast<std::size_t>(c + 1)];
+  if (l2 < l1) bad("factorize: col_start is decreasing at column " + std::to_string(c));
+  if (l2 > static_cast<Index>(A.row_index.size()) || l2 > static_cast<Index>(A.values.size()))
+    bad("factorize: row_index/values shorter than col_start says");
+  for (Index t = l1; t < l2; ++t) {
+    const Index i = A.row_index[static_cast<std::size_t>(t)];
+    if (i < 0 || i >= A.rows)
+      bad("factorize: row index " + std::to_string(i) + " out of range in column " +
+          std::to_string(c));
+  }
+  return l2 - l1;
+}
+
+}  // namespace
+
+template <InputIndex I>
+FactorStatus Factorization::factorize(const CscView<I>& A) {
+  check_csc_frame(A);
+  if (A.cols < 1) bad("factorize: dimensions (cols >= 1)");
+  std::int64_t nelem = 0;
+  for (Index c = 0; c < A.cols; ++c) nelem += check_csc_column(A, c);
+  Impl& s = *impl_;
+  return s.run(A.rows, A.cols, nelem, [&] {
+    std::int64_t l = 0;
+    for (Index c = 0; c < A.cols; ++c) {
+      const Index l2 = A.col_start[static_cast<std::size_t>(c + 1)];
+      for (Index t = A.col_start[static_cast<std::size_t>(c)]; t < l2; ++t, ++l) {
+        s.a[l] = A.values[static_cast<std::size_t>(t)];
+        s.indc[l] = A.row_index[static_cast<std::size_t>(t)];
+        s.indr[l] = c;
+      }
+    }
+  });
+}
+
+template <InputIndex I>
+FactorStatus Factorization::factorize(const CscView<I>& A, const ColumnSelection<I>& sel) {
+  check_csc_frame(A);
+  const Index nb = static_cast<Index>(sel.columns.size());
+  if (nb < 1) bad("factorize: empty column selection");
+  std::int64_t nelem = 0;
+  for (std::size_t k = 0; k < sel.columns.size(); ++k) {
+    const Index c = sel.columns[k];
+    if (c < 0 || c >= A.cols + A.rows)
+      bad("factorize: selected column " + std::to_string(c) + " out of range");
+    nelem += c < A.cols ? check_csc_column(A, c) : 1;
+  }
+  Impl& s = *impl_;
+  return s.run(A.rows, nb, nelem, [&] {
+    std::int64_t l = 0;
+    for (Index k = 0; k < nb; ++k) {
+      const Index c = sel.columns[static_cast<std::size_t>(k)];
+      if (c < A.cols) {
+        const Index l2 = A.col_start[static_cast<std::size_t>(c + 1)];
+        for (Index t = A.col_start[static_cast<std::size_t>(c)]; t < l2; ++t, ++l) {
+          s.a[l] = A.values[static_cast<std::size_t>(t)];
+          s.indc[l] = A.row_index[static_cast<std::size_t>(t)];
+          s.indr[l] = k;
+        }
+      } else {
+        s.a[l] = sel.slack_value;
+        s.indc[l] = c - A.cols;
+        s.indr[l] = k;
+        ++l;
+      }
+    }
+  });
+}
+
+template <InputIndex I>
+FactorStatus Factorization::factorize(const TripletView<I>& A) {
+  if (A.rows < 1 || A.cols < 1) bad("factorize: dimensions (rows, cols >= 1)");
+  const std::size_t nz = A.values.size();
+  if (A.row_index.size() != nz || A.col_index.size() != nz)
+    bad("factorize: row_index, col_index and values must have the same size");
+  for (std::size_t l = 0; l < nz; ++l) {
+    if (A.row_index[l] < 0 || A.row_index[l] >= A.rows || A.col_index[l] < 0 ||
+        A.col_index[l] >= A.cols)
+      bad("factorize: entry " + std::to_string(l) + " has an index out of range");
+  }
+  Impl& s = *impl_;
+  return s.run(A.rows, A.cols, static_cast<std::int64_t>(nz), [&] {
+    for (std::size_t l = 0; l < nz; ++l) {
+      s.a[l] = A.values[l];
+      s.indc[l] = A.row_index[l];
+      s.indr[l] = A.col_index[l];
+    }
+  });
+}
+
+template FactorStatus Factorization::factorize(const CscView<std::int32_t>&);
+template FactorStatus Factorization::factorize(const CscView<std::int64_t>&);
+template FactorStatus Factorization::factorize(const CscView<std::int32_t>&,
+                                               const ColumnSelection<std::int32_t>&);
+template FactorStatus Factorization::factorize(const CscView<std::int64_t>&,
+                                               const ColumnSelection<std::int64_t>&);
+template FactorStatus Factorization::factorize(const TripletView<std::int32_t>&);
+template FactorStatus Factorization::factorize(const TripletView<std::int64_t>&);
+
+// ---------------------------------------------------------------------------
+// State, rank, statistics
+// ---------------------------------------------------------------------------
+
+bool Factorization::has_factors() const noexcept {
+  return impl_ && impl_->state == Impl::State::kFactors;
+}
+bool Factorization::has_pivot_order() const noexcept {
+  return impl_ && impl_->state != Impl::State::kNone;
+}
+Index Factorization::rows() const noexcept { return impl_->m; }
+Index Factorization::cols() const noexcept { return impl_->n; }
+Index Factorization::rank() const noexcept {
+  return impl_->state == Impl::State::kNone ? 0 : impl_->luparm[15];
+}
+
+Statistics Factorization::statistics() const {
+  const Impl& s = *impl_;
+  Statistics t;
+  t.storage_length = s.lena;
+  t.storage_capacity = static_cast<std::int64_t>(s.a.size());
+  t.factor_attempts = s.attempts;
+  t.storage_growths = s.growths;
+  if (s.state == Impl::State::kNone) return t;
+  const auto& lp = s.luparm;
+  const auto& pl = s.parmlu;
+  t.rank = lp[15];
+  t.flagged_columns = lp[10];
+  t.l0_columns = lp[19];
+  t.l0_nonzeros = lp[20];
+  t.u0_nonzeros = lp[21];
+  t.dense_columns_1 = lp[16];
+  t.dense_columns_2 = lp[17];
+  t.markowitz_sum = lp[26];
+  t.triangular_u_rows = lp[27];
+  t.triangular_l_rows = lp[28];
+  t.slacks = lp[29];
+  t.min_diagonal_column = lp[18];
+  t.a_max = pl[9];
+  t.l_max = pl[10];
+  t.u_max = pl[11];
+  t.u_diagonal_max = pl[12];
+  t.u_diagonal_min = pl[13];
+  t.ak_max = pl[14];
+  t.growth = pl[15];
+  t.l_nonzeros = lp[22];
+  if (s.state == Impl::State::kFactors) {
+    Index u = 0;
+    for (Index k = 0; k < t.rank; ++k) u += s.lenr[static_cast<std::size_t>(s.p[k])];
+    t.u_nonzeros = u;
+  }
+  t.updates = s.updates;
+  t.compressions = lp[25];
+  return t;
+}
+
+std::span<const Index> Factorization::row_order() const noexcept {
+  if (impl_->state == Impl::State::kNone) return {};
+  return {impl_->p.data(), static_cast<std::size_t>(impl_->m)};
+}
+std::span<const Index> Factorization::column_order() const noexcept {
+  if (impl_->state == Impl::State::kNone) return {};
+  return {impl_->q.data(), static_cast<std::size_t>(impl_->n)};
+}
+
+}  // namespace lusol

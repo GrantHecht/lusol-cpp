@@ -1,0 +1,586 @@
+// SPDX-License-Identifier: MIT OR BSD-3-Clause
+// Copyright (c) 2026 Grant Hecht (C++ port)
+//
+// Tests of the C++ interface, lusol::Factorization: input forms and their
+// checks, options and their validation, statuses, the storage schedule
+// (results depend on the input and the options only), and agreement with the
+// routines of lusol::raw called on the same storage length.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "lusol/lusol.hpp"
+// Read access to the object's state (logical content of the factors).
+#include "../src/factorization_impl.hpp"
+
+using lusol::Index;
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    if (g_failures <= 60) std::printf("FAIL: %s\n", what.c_str());
+  }
+}
+
+template <class E, class F>
+void check_throws(F&& f, const std::string& what) {
+  bool thrown = false;
+  try {
+    f();
+  } catch (const E&) {
+    thrown = true;
+  } catch (...) {
+  }
+  check(thrown, what);
+}
+
+std::mt19937_64 rng(2026);
+double urand() { return std::uniform_real_distribution<double>(0, 1)(rng); }
+Index irand(Index lo, Index hi) { return std::uniform_int_distribution<Index>(lo, hi)(rng); }
+
+bool same_bits(double x, double y) { return std::memcmp(&x, &y, sizeof x) == 0; }
+
+// A sparse matrix in triplets and CSC (int64 and int32 copies).
+struct Matrix {
+  Index m = 0, n = 0;
+  std::vector<Index> ti, tj;
+  std::vector<double> tv;
+  std::vector<Index> start, row;
+  std::vector<double> val;
+  std::vector<std::int32_t> start32, row32, ti32, tj32;
+
+  void finish() {  // builds the CSC and the int32 copies from the triplets
+    std::vector<Index> order(ti.size());
+    for (std::size_t t = 0; t < order.size(); ++t) order[t] = static_cast<Index>(t);
+    std::stable_sort(order.begin(), order.end(), [&](Index x, Index y) { return tj[x] < tj[y]; });
+    start.assign(static_cast<std::size_t>(n + 1), 0);
+    row.clear();
+    val.clear();
+    for (Index t : order) {
+      row.push_back(ti[t]);
+      val.push_back(tv[t]);
+      ++start[static_cast<std::size_t>(tj[t] + 1)];
+    }
+    for (Index j = 0; j < n; ++j) start[j + 1] += start[j];
+    start32.assign(start.begin(), start.end());
+    row32.assign(row.begin(), row.end());
+    ti32.assign(ti.begin(), ti.end());
+    tj32.assign(tj.begin(), tj.end());
+  }
+  void add(Index i, Index j, double v) {
+    ti.push_back(i);
+    tj.push_back(j);
+    tv.push_back(v);
+  }
+  lusol::CscView<Index> csc() const { return {m, n, start, row, val}; }
+  lusol::CscView<std::int32_t> csc32() const { return {m, n, start32, row32, val}; }
+  lusol::TripletView<Index> triplets() const { return {m, n, ti, tj, tv}; }
+  lusol::TripletView<std::int32_t> triplets32() const { return {m, n, ti32, tj32, tv}; }
+};
+
+// Random sparse m x n matrix: a random diagonal-ish part plus `per_col` entries per column.
+Matrix random_matrix(Index m, Index n, Index per_col, double diag = 1.0) {
+  Matrix A;
+  A.m = m;
+  A.n = n;
+  for (Index j = 0; j < n; ++j) {
+    std::vector<Index> rows;
+    if (diag != 0.0 && j < m) rows.push_back(j);
+    while (static_cast<Index>(rows.size()) < std::min(per_col, m)) {
+      const Index i = irand(0, m - 1);
+      if (std::find(rows.begin(), rows.end(), i) == rows.end()) rows.push_back(i);
+    }
+    for (Index i : rows) A.add(i, j, (i == j ? diag * 4.0 : 0.0) + 2.0 * urand() - 1.0);
+  }
+  A.finish();
+  return A;
+}
+
+// The logical content of an object's factors and pivot sequence: everything a
+// later call can observe, independent of where in the storage it lies.
+struct Logical {
+  Index m = 0, n = 0, rank = 0;
+  std::vector<Index> p, q, ints;
+  std::vector<double> reals;
+  bool operator==(const Logical& o) const {
+    if (m != o.m || n != o.n || rank != o.rank || p != o.p || q != o.q || ints != o.ints)
+      return false;
+    if (reals.size() != o.reals.size()) return false;
+    for (std::size_t t = 0; t < reals.size(); ++t)
+      if (!same_bits(reals[t], o.reals[t])) return false;
+    return true;
+  }
+};
+
+// Logical content from raw LUSOL arrays.
+Logical logical(Index m, Index n, Index lena, const Index* luparm, const double* parmlu,
+                const double* a, const Index* indc, const Index* indr, const Index* p,
+                const Index* q, const Index* lenr, const Index* locr, bool factors) {
+  Logical r;
+  r.m = m;
+  r.n = n;
+  r.rank = luparm[15];
+  r.p.assign(p, p + m);
+  r.q.assign(q, q + n);
+  // Counts and statistics that do not describe the storage layout.
+  for (int k : {10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 29}) r.ints.push_back(luparm[k]);
+  for (int k = 9; k <= 15; ++k) r.reals.push_back(parmlu[k]);
+  if (!factors) return r;
+  for (Index k = 0; k < r.rank; ++k) {  // rows of U in pivot order, entries in stored order
+    const Index i = p[k];
+    r.ints.push_back(lenr[i]);
+    for (Index l = locr[i]; l < locr[i] + lenr[i]; ++l) {
+      r.ints.push_back(indr[l]);
+      r.reals.push_back(a[l]);
+    }
+  }
+  const Index lenL = luparm[22];
+  for (Index l = lena - 1; l >= lena - lenL; --l) {  // L in the order L^{-1} applies it
+    r.ints.push_back(indc[l]);
+    r.ints.push_back(indr[l]);
+    r.reals.push_back(a[l]);
+  }
+  return r;
+}
+
+Logical logical(const lusol::Factorization& f) {
+  const auto& s = lusol::detail::FactorizationAccess::impl(f);
+  return logical(s.m, s.n, s.lena, s.luparm.data(), s.parmlu.data(), s.a.data(), s.indc.data(),
+                 s.indr.data(), s.p.data(), s.q.data(), s.lenr.data(), s.locr.data(),
+                 f.has_factors());
+}
+
+// lu1fac called directly on the triplets with the object's options and a given lena.
+struct RawRun {
+  Index inform = -1;
+  Logical result;
+};
+RawRun raw_factor(const Matrix& A, const lusol::Options& o, Index lena) {
+  const Index m = A.m, n = A.n, nelem = static_cast<Index>(A.tv.size());
+  std::vector<double> a(static_cast<std::size_t>(lena)), w(static_cast<std::size_t>(n));
+  std::vector<Index> indc(a.size()), indr(a.size()), luparm(30, 0), p(m), q(n), lenc(n),
+      lenr(m), locc(n), locr(m), iploc(n), iqloc(m), ipinv(m), iqinv(n);
+  std::vector<double> parmlu(30, 0.0);
+  // The object stores the entries column by column (CSC order).
+  for (Index l = 0; l < nelem; ++l) {
+    a[l] = A.val[l];
+    indc[l] = A.row[l];
+  }
+  for (Index j = 0; j < n; ++j)
+    for (Index l = A.start[j]; l < A.start[j + 1]; ++l) indr[l] = j;
+  luparm[2] = o.max_search_columns;
+  luparm[5] = static_cast<Index>(o.pivoting);
+  luparm[7] = o.keep_factors ? 1 : 0;
+  const double pl[8] = {o.factor_tolerance, o.update_tolerance, o.drop_tolerance,
+                        o.singularity_tolerance, o.relative_singularity_tolerance,
+                        o.compression_factor, o.density_rows_off, o.density_dense};
+  std::copy(pl, pl + 8, parmlu.begin());
+  RawRun r;
+  lusol::raw::lu1fac(m, n, nelem, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
+                     indr.data(), p.data(), q.data(), lenc.data(), lenr.data(), locc.data(),
+                     locr.data(), iploc.data(), iqloc.data(), ipinv.data(), iqinv.data(),
+                     w.data(), r.inform);
+  r.result = logical(m, n, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
+                     indr.data(), p.data(), q.data(), lenr.data(), locr.data(),
+                     o.keep_factors && (r.inform == 0 || r.inform == 1));
+  return r;
+}
+
+// The documented first length of the schedule.
+std::int64_t schedule_first(Index m, Index n, std::int64_t nnz, const lusol::StorageOptions& s) {
+  if (s.initial_length > 0) return std::max(s.initial_length, nnz);
+  const auto f = static_cast<std::int64_t>(std::ceil(static_cast<double>(nnz) * s.initial_factor));
+  return std::max<std::int64_t>({f + 2 * (m + n), 10 * m, 10 * n, 10000});
+}
+
+// ---------------------------------------------------------------------------
+
+void test_options_validation() {
+  check(lusol::Options{}.solve_zero_tolerance == 0.0, "solve_zero_tolerance default 0");
+  check(lusol::Options{}.drop_tolerance == 3.0e-13, "drop_tolerance default literal");
+  lusol::Factorization ok;  // defaults are valid
+  check(!ok.has_factors() && !ok.has_pivot_order() && ok.rank() == 0, "fresh object is empty");
+
+  using Mut = void (*)(lusol::Options&);
+  const std::vector<std::pair<const char*, Mut>> bad = {
+      {"pivoting", [](lusol::Options& o) { o.pivoting = static_cast<lusol::Pivoting>(7); }},
+      {"max_search_columns", [](lusol::Options& o) { o.max_search_columns = 0; }},
+      {"factor_tolerance", [](lusol::Options& o) { o.factor_tolerance = 0.5; }},
+      {"factor_tolerance NaN",
+       [](lusol::Options& o) { o.factor_tolerance = std::numeric_limits<double>::quiet_NaN(); }},
+      {"update_tolerance", [](lusol::Options& o) { o.update_tolerance = 0.9; }},
+      {"drop_tolerance", [](lusol::Options& o) { o.drop_tolerance = -1e-20; }},
+      {"singularity_tolerance", [](lusol::Options& o) { o.singularity_tolerance = -1; }},
+      {"relative_singularity_tolerance",
+       [](lusol::Options& o) {
+         o.relative_singularity_tolerance = std::numeric_limits<double>::infinity();
+       }},
+      {"compression_factor", [](lusol::Options& o) { o.compression_factor = -3; }},
+      {"density_rows_off", [](lusol::Options& o) { o.density_rows_off = -0.1; }},
+      {"density_dense", [](lusol::Options& o) {
+         o.density_dense = std::numeric_limits<double>::quiet_NaN(); }},
+      {"solve_zero_tolerance", [](lusol::Options& o) { o.solve_zero_tolerance = -1e-300; }},
+      {"initial_length", [](lusol::Options& o) { o.storage.initial_length = -1; }},
+      {"initial_factor", [](lusol::Options& o) { o.storage.initial_factor = 0.5; }},
+      {"growth_factor", [](lusol::Options& o) { o.storage.growth_factor = 0.99; }},
+      {"max_length", [](lusol::Options& o) { o.storage.max_length = -5; }},
+      {"max_updates", [](lusol::Options& o) { o.refactorization.max_updates = 0; }},
+      {"max_fill_ratio", [](lusol::Options& o) { o.refactorization.max_fill_ratio = 0.5; }},
+  };
+  for (const auto& [name, mut] : bad) {
+    lusol::Options o;
+    mut(o);
+    check_throws<std::invalid_argument>([&] { lusol::Factorization f(o); },
+                                        std::string("constructor rejects ") + name);
+    lusol::Factorization f;
+    check_throws<std::invalid_argument>([&] { f.set_options(o); },
+                                        std::string("set_options rejects ") + name);
+    check(f.options().max_search_columns == 5 && f.options().factor_tolerance == 10.0 &&
+              f.options().storage.max_length == 0,
+          std::string("rejected set_options leaves the options: ") + name);
+  }
+  lusol::Options inf;
+  inf.refactorization.max_fill_ratio = std::numeric_limits<double>::infinity();
+  lusol::Factorization f(inf);  // an infinite fill ratio disables that advice
+  check(f.options().refactorization.max_fill_ratio > 1e300, "infinite max_fill_ratio accepted");
+}
+
+// The three input forms and both index types give the same factors, equal to
+// lu1fac called directly with the schedule's length.
+void test_input_forms_and_raw_agreement() {
+  for (int piv = 0; piv < 4; ++piv) {
+    for (int t = 0; t < 6; ++t) {
+      const Index m = irand(1, 40), n = piv == 3 ? m : irand(1, 40);
+      Matrix A = random_matrix(m, n, irand(1, 5), piv == 3 ? 1.0 : (t % 2 ? 1.0 : 0.0));
+      if (piv == 3) {  // TSP: make it symmetric
+        Matrix S;
+        S.m = S.n = m;
+        std::vector<double> d(static_cast<std::size_t>(m * m), 0.0);
+        for (std::size_t l = 0; l < A.tv.size(); ++l) {
+          d[A.ti[l] + m * A.tj[l]] += A.tv[l];
+          if (A.ti[l] != A.tj[l]) d[A.tj[l] + m * A.ti[l]] += A.tv[l];
+        }
+        for (Index j = 0; j < m; ++j)
+          for (Index i = 0; i < m; ++i)
+            if (d[i + m * j] != 0.0) S.add(i, j, i == j ? d[i + m * j] + 10.0 : d[i + m * j]);
+        S.finish();
+        A = S;
+      }
+      lusol::Options o;
+      o.pivoting = static_cast<lusol::Pivoting>(piv);
+      lusol::Factorization f1(o), f2(o), f3(o), f4(o);
+      const auto s1 = f1.factorize(A.csc());
+      const auto s2 = f2.factorize(A.csc32());
+      // Triplets in CSC order give the same entry order as the CSC forms.
+      Matrix B = A;
+      B.ti = A.row;
+      B.tv = A.val;
+      B.tj.clear();
+      for (Index j = 0; j < n; ++j)
+        for (Index l = A.start[j]; l < A.start[j + 1]; ++l) B.tj.push_back(j);
+      B.ti32.assign(B.ti.begin(), B.ti.end());
+      B.tj32.assign(B.tj.begin(), B.tj.end());
+      const auto s3 = f3.factorize(B.triplets());
+      std::vector<Index> all(static_cast<std::size_t>(n));
+      for (Index j = 0; j < n; ++j) all[j] = j;
+      const auto s4 = f4.factorize(A.csc(), lusol::ColumnSelection<Index>{all});
+      const std::string tag = " piv=" + std::to_string(piv) + " " + std::to_string(m) + "x" +
+                              std::to_string(n);
+      check(s1 == s2 && s1 == s3 && s1 == s4, "same status for every input form" + tag);
+      const Logical L1 = logical(f1);
+      check(L1 == logical(f2) && L1 == logical(f3) && L1 == logical(f4),
+            "same factors for every input form" + tag);
+      const auto st = f1.statistics();
+      check(st.storage_length == schedule_first(m, n, static_cast<Index>(A.tv.size()), o.storage),
+            "first attempt has the schedule's length" + tag);
+      check(st.factor_attempts == 1, "the schedule's first length fits" + tag);
+      const RawRun r = raw_factor(A, o, st.storage_length);
+      check(r.result == L1, "factors bitwise equal to lu1fac at the same length" + tag);
+      // kOk: full rank, nothing flagged within the rank (inform 0, or inform 1 on a
+      // wide matrix whose only flagged columns lie beyond the rank m).
+      const Index nsing = r.result.ints[0], nrank = r.result.rank;
+      const bool full = nrank == std::min(m, n) && nsing == n - nrank;
+      check(r.inform <= 1 && (full == (s1 == lusol::FactorStatus::kOk)) &&
+                (r.inform == 0 || n > m || s1 == lusol::FactorStatus::kSingular),
+            "status matches lu1fac's inform and rank" + tag);
+      check(f1.rank() == r.result.rank && f1.has_factors() && f1.has_pivot_order(),
+            "rank and state" + tag);
+      check(static_cast<Index>(f1.row_order().size()) == m &&
+                static_cast<Index>(f1.column_order().size()) == n &&
+                std::equal(f1.row_order().begin(), f1.row_order().end(), r.result.p.begin()) &&
+                std::equal(f1.column_order().begin(), f1.column_order().end(),
+                           r.result.q.begin()),
+            "row_order/column_order are p and q" + tag);
+    }
+  }
+}
+
+// The storage LUSOL runs with, and hence the result, depends on the input and
+// the options only: not on capacity (reserve), earlier factorizations or copies.
+void test_result_independent_of_history() {
+  for (int piv = 0; piv < 3; ++piv) {
+    for (int t = 0; t < 8; ++t) {
+      const Index m = irand(20, 120), n = irand(20, 120);
+      const Matrix A = random_matrix(m, n, irand(3, 12), t % 3 ? 1.0 : 0.0);
+      const Matrix big = random_matrix(150, 150, 30, 1.0);
+      lusol::Options o;
+      o.pivoting = static_cast<lusol::Pivoting>(piv);
+      const std::string tag = " piv=" + std::to_string(piv) + " t=" + std::to_string(t);
+      lusol::Factorization fresh(o);
+      const auto s0 = fresh.factorize(A.csc());
+      const Logical L0 = logical(fresh);
+
+      lusol::Factorization reserved(o);
+      reserved.reserve(400, 400, 4000000);
+      check(reserved.factorize(A.csc()) == s0 && logical(reserved) == L0,
+            "same factors after reserve()" + tag);
+      check(reserved.statistics().storage_length == fresh.statistics().storage_length &&
+                reserved.statistics().storage_capacity >= 4000000,
+            "reserve changes capacity, not the length used" + tag);
+
+      lusol::Factorization reused(o);
+      (void)reused.factorize(big.csc());
+      (void)reused.factorize(A.csc());  // the arrays hold the old factors' entries
+      check(logical(reused) == L0, "same factors after another factorization" + tag);
+
+      lusol::Factorization copy = reused;
+      (void)copy.factorize(big.csc());
+      (void)copy.factorize(A.csc());
+      check(logical(copy) == L0 && logical(reused) == L0, "copies are independent" + tag);
+
+      // A first attempt that runs out of storage: retried with the schedule.
+      lusol::Options tight = o;
+      tight.storage.initial_length = static_cast<std::int64_t>(A.tv.size()) + 1;
+      tight.storage.growth_factor = 1.25;
+      lusol::Factorization f1(tight), f2(tight);
+      reused.reserve(500, 500, 0);
+      const auto st1 = f1.factorize(A.csc());
+      (void)f2.factorize(big.csc());
+      const auto st2 = f2.factorize(A.csc());
+      const auto len = f1.statistics().storage_length;
+      check(st1 == st2 && logical(f1) == logical(f2) &&
+                f2.statistics().storage_length == len,
+            "retries follow the same lengths whatever the history" + tag);
+      check(f1.statistics().factor_attempts > 1, "a tight first length is retried" + tag);
+      const RawRun r = raw_factor(A, tight, len);
+      check(r.result == logical(f1), "retried factors equal lu1fac at the final length" + tag);
+    }
+  }
+}
+
+void test_statuses_and_rank() {
+  {  // kOk and kSingular, rank of known-rank matrices
+    for (Index r : {0, 1, 3, 7}) {
+      // A = X Y', X 9 x r, Y 8 x r.
+      Matrix A;
+      A.m = 9;
+      A.n = 8;
+      std::vector<double> X(9 * 8), Y(8 * 8);
+      for (auto& x : X) x = 2.0 * urand() - 1.0;
+      for (auto& y : Y) y = 2.0 * urand() - 1.0;
+      for (Index j = 0; j < 8; ++j)
+        for (Index i = 0; i < 9; ++i) {
+          double s = 0;
+          for (Index k = 0; k < r; ++k) s += X[i + 9 * k] * Y[j + 8 * k];
+          if (s != 0.0) A.add(i, j, s);
+        }
+      if (A.tv.empty()) A.add(0, 0, 0.0);  // an explicit zero (dropped)
+      A.finish();
+      for (int piv = 1; piv <= 2; ++piv) {  // TRP and TCP reveal the rank
+        lusol::Options o;
+        o.pivoting = static_cast<lusol::Pivoting>(piv);
+        lusol::Factorization f(o);
+        const auto st = f.factorize(A.triplets());
+        check(st == (r == 8 ? lusol::FactorStatus::kOk : lusol::FactorStatus::kSingular),
+              "status of a rank " + std::to_string(r) + " matrix");
+        // rank() is LUSOL's nrank: pivots taken, including diagonals flagged as
+        // small; cols - flagged_columns is the rank LUSOL reveals.
+        const auto stt = f.statistics();
+        check(f.rank() == stt.rank && f.rank() >= r && 8 - stt.flagged_columns == r,
+              "rank " + std::to_string(r) + " revealed (piv " + std::to_string(piv) +
+                  "): nrank " + std::to_string(f.rank()) + " flagged " +
+                  std::to_string(stt.flagged_columns));
+      }
+    }
+  }
+  {  // A wide matrix of full row rank is kOk (LUSOL's inform 1 there).
+    const Matrix A = random_matrix(5, 9, 3, 1.0);
+    lusol::Factorization f;
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kOk && f.rank() == 5 &&
+              f.statistics().flagged_columns == 4,
+          "wide full row rank -> kOk");
+  }
+  {  // kNonFiniteInput: no factors
+    Matrix A;
+    A.m = A.n = 2;
+    A.add(0, 0, 1.0);
+    A.add(1, 1, std::numeric_limits<double>::quiet_NaN());
+    A.finish();
+    lusol::Factorization f;
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kNonFiniteInput && !f.has_factors() &&
+              !f.has_pivot_order() && f.rank() == 0,
+          "NaN input -> kNonFiniteInput, no factors");
+    std::vector<std::int32_t> sel{0, 2};
+    lusol::ColumnSelection<std::int32_t> s{sel, std::numeric_limits<double>::infinity()};
+    check(f.factorize(A.csc32(), s) == lusol::FactorStatus::kNonFiniteInput,
+          "Inf slack value -> kNonFiniteInput");
+  }
+  {  // kNoDiagonalPivot (TSP)
+    Matrix A;
+    A.m = A.n = 3;
+    A.add(1, 0, 1.0);
+    A.add(0, 1, 1.0);
+    A.add(2, 1, 1.0);
+    A.add(1, 2, 1.0);
+    A.finish();
+    lusol::Options o;
+    o.pivoting = lusol::Pivoting::kSymmetric;
+    lusol::Factorization f(o);
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kNoDiagonalPivot && !f.has_factors(),
+          "TSP without a diagonal pivot -> kNoDiagonalPivot");
+    Matrix R = random_matrix(3, 4, 2);
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(R.csc()); },
+                                        "TSP on a rectangular matrix throws");
+  }
+  {  // kOutOfStorage: max_length reached, no factors
+    const Matrix A = random_matrix(60, 60, 20, 1.0);
+    lusol::Options o;
+    o.storage.max_length = static_cast<std::int64_t>(A.tv.size()) + 10;
+    lusol::Factorization f(o);
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kOutOfStorage && !f.has_factors() &&
+              f.statistics().storage_length <= o.storage.max_length,
+          "max_length reached -> kOutOfStorage within the limit");
+    o.storage.max_length = static_cast<std::int64_t>(A.tv.size()) - 1;
+    f.set_options(o);
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kOutOfStorage &&
+              f.statistics().factor_attempts == 0,
+          "max_length below the input size -> kOutOfStorage without an attempt");
+    o.storage.max_length = 0;
+    f.set_options(o);
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kOk, "no limit -> kOk");
+  }
+  {  // keep_factors = false: rank and orders, no factors
+    const Matrix A = random_matrix(30, 30, 4, 1.0);
+    lusol::Options o;
+    o.keep_factors = false;
+    lusol::Factorization f(o);
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kOk && !f.has_factors() &&
+              f.has_pivot_order() && f.rank() == 30 && f.row_order().size() == 30,
+          "keep_factors = false: rank and orders only");
+    lusol::Factorization g;
+    check(g.factorize(A.csc()) == lusol::FactorStatus::kOk && g.rank() == f.rank(),
+          "same rank with keep_factors");
+    // Switching keep_factors on afterwards does not create factors (R7).
+    o.keep_factors = true;
+    f.set_options(o);
+    check(!f.has_factors(), "set_options does not change what the factorization kept");
+  }
+}
+
+// Input checks (std::invalid_argument); with a column selection only the
+// selected columns are read.
+void test_input_checks() {
+  lusol::Factorization f;
+  const std::vector<Index> ri{0, 1, 2};
+  const std::vector<double> vv{1, 1, 1};
+  {
+    const std::vector<Index> cs{0, 2, 1, 3};  // decreasing
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs, ri, vv}); },
+        "decreasing col_start throws");
+    check(!f.has_factors(), "no factors after a rejected input");
+  }
+  {
+    const std::vector<Index> cs{1, 1, 2, 3};  // first entry not 0
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs, ri, vv}); },
+        "col_start[0] != 0 throws");
+  }
+  {
+    const std::vector<Index> cs{0, 1, 2};  // wrong size
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs, ri, vv}); },
+        "col_start size throws");
+  }
+  {
+    const std::vector<Index> cs{0, 1, 2, 4};  // past the end of row_index
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs, ri, vv}); },
+        "col_start beyond row_index throws");
+  }
+  {
+    const std::vector<Index> cs{0, 1, 2, 3}, rbad{0, 3, 2};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs, rbad, vv}); },
+        "row index out of range throws");
+    const std::vector<Index> rdup{0, 0, 2}, cs2{0, 2, 2, 3};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs2, rdup, vv}); },
+        "duplicate entry throws");
+    check(!f.has_factors(), "no factors after a duplicate entry");
+  }
+  {
+    const std::vector<Index> ti{0, 1}, tj{0, 2};
+    const std::vector<double> tv{1, 1};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::TripletView<Index>{2, 2, ti, tj, tv}); },
+        "triplet column out of range throws");
+    const std::vector<double> tv3{1, 1, 1};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(lusol::TripletView<Index>{2, 2, ti, tj, tv3}); },
+        "triplet sizes differ throws");
+  }
+  {  // Selection: columns 1 and 2 are broken (past the end, decreasing), not selected.
+    const std::vector<Index> cs{0, 1, 9, 1, 2}, r2{0, 2};
+    const std::vector<double> v2{1, 1};
+    const std::vector<Index> sel{0, 3, 5};  // columns 0, 3 of A and the slack of row 1
+    const lusol::CscView<Index> A{3, 4, cs, r2, v2};
+    check(f.factorize(A, lusol::ColumnSelection<Index>{sel, 2.0}) == lusol::FactorStatus::kOk &&
+              f.rank() == 3,
+          "unselected columns are not read");
+    const std::vector<Index> sel_bad{0, 2};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(A, lusol::ColumnSelection<Index>{sel_bad}); },
+        "a selected decreasing column throws");
+    const std::vector<Index> sel_bad2{1};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(A, lusol::ColumnSelection<Index>{sel_bad2}); },
+        "a selected column past the end throws");
+    const std::vector<Index> sel_range{0, 7};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(A, lusol::ColumnSelection<Index>{sel_range}); },
+        "a selection beyond [A, I] throws");
+    const std::vector<Index> sel_twice{0, 0, 5};
+    check(f.factorize(A, lusol::ColumnSelection<Index>{sel_twice}) ==
+              lusol::FactorStatus::kSingular && f.rank() == 2,
+          "a column selected twice -> kSingular");
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  (void)argc;
+  (void)argv;
+  test_options_validation();
+  test_input_forms_and_raw_agreement();
+  test_result_independent_of_history();
+  test_statuses_and_rank();
+  test_input_checks();
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT OR BSD-3-Clause
+// Copyright (c) 2026 Grant Hecht (C++ port)
+//
+// The state behind lusol::Factorization (not installed).
+#ifndef LUSOL_FACTORIZATION_IMPL_HPP
+#define LUSOL_FACTORIZATION_IMPL_HPP
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "lusol/lusol.hpp"
+
+namespace lusol {
+
+namespace detail {
+// A process-wide counter: every change of an object's factors takes a new
+// value, so an LSolvedColumn can tell which factors it belongs to.
+std::uint64_t next_stamp() noexcept;
+}  // namespace detail
+
+struct Factorization::Impl {
+  enum class State : std::uint8_t {
+    kNone,       // no factorization, or it failed, or an update lost the factors
+    kOrderOnly,  // factorized with keep_factors = false: rank and orders only
+    kFactors,    // L and U held
+  };
+
+  Options opt;
+  State state = State::kNone;
+  Index m = 0, n = 0;
+  std::int64_t lena = 0;  // the length LUSOL works with (a.size() is the capacity)
+  std::array<Index, 30> luparm{};
+  std::array<double, 30> parmlu{};
+  std::vector<double> a;
+  std::vector<Index> indc, indr;
+  std::vector<Index> p, q, lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv;
+  std::vector<double> w;         // lu1fac's w: column flags of the factorization
+  std::vector<double> ws1, ws2;  // workspace of the non-const members
+  Index attempts = 0, growths = 0, updates = 0;
+  Index fill0 = 0;           // lenL + lenU after the factorization
+  std::uint32_t sticky = 0;  // RefactorizationReason bits set by updates
+  std::uint64_t stamp = 0;   // changes whenever the factors change
+
+  void ensure_dims(Index mm, Index nn);
+  void ensure_storage(std::int64_t len);
+  void load_parameters();
+  void forget() noexcept;
+  bool full_rank() const noexcept;
+  void require_order() const;
+  void require_factors() const;
+  template <class Fill>
+  FactorStatus run(Index mm, Index nn, std::int64_t nelem, Fill&& fill);
+};
+
+namespace detail {
+// Read access to the state, for the tests.
+struct FactorizationAccess {
+  static const Factorization::Impl& impl(const Factorization& f) { return *f.impl_; }
+};
+}  // namespace detail
+
+}  // namespace lusol
+
+#endif  // LUSOL_FACTORIZATION_IMPL_HPP
