@@ -11,11 +11,14 @@
 
 namespace lusol {
 
-using detail::kOne;
-using detail::kZero;
 using std::abs;
 using std::max;
 using std::min;
+
+namespace raw {
+
+using detail::kOne;
+using detail::kZero;
 
 // Port of lusol.f90: lu6sol.
 // lu6sol  uses the factorization  A = L U  as follows:
@@ -72,6 +75,8 @@ void lu6sol(Index mode, Index m, Index n, double* __restrict v, double* __restri
     detail::lu6Lt(inform, m, n, v, lena, luparm, parmlu, a, indc, indr, lenc);
   }
 }
+
+}  // namespace raw
 
 namespace detail {
 

@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lusol {
+namespace lusol::raw {
 
 using detail::kOne;
 using detail::kZero;
@@ -831,4 +831,4 @@ L990:
   luparm[9] = inform;
 }
 
-}  // namespace lusol
+}  // namespace lusol::raw

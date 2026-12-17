@@ -13,12 +13,15 @@
 
 namespace lusol {
 
-using namespace detail;  // the lu1* subsidiaries
-using detail::kOne;
-using detail::kZero;
 using std::abs;
 using std::max;
 using std::min;
+
+namespace raw {
+
+using namespace detail;  // the lu1* subsidiaries
+using detail::kOne;
+using detail::kZero;
 
 // Port of lusol.f90: lu1fac.
 void lu1fac(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
@@ -345,6 +348,8 @@ L990:
   (void)l;
   (void)lerr;
 }
+
+}  // namespace raw
 
 namespace detail {
 

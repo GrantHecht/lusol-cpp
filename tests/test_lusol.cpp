@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "lusol/lusol.hpp"
+#include "lusol/routines.hpp"
 // lu7asv and lu1rec are tested directly (test_lu7asv_fill_at_end).
 #include "../src/lusol_internal.hpp"
 
@@ -96,7 +96,7 @@ struct LU {
           ++nelem;
         }
     Index inform = -99;
-    lusol::lu1fac(m, n, nelem, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
+    lusol::raw::lu1fac(m, n, nelem, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
                   indr.data(), p.data(), q.data(), lenc.data(), lenr.data(), locc.data(),
                   locr.data(), iploc.data(), iqloc.data(), ipinv.data(), iqinv.data(), w.data(),
                   inform);
@@ -104,13 +104,13 @@ struct LU {
   }
   Index solve(Index mode, std::vector<double>& v, std::vector<double>& wv) {
     Index inform = -99;
-    lusol::lu6sol(mode, m, n, v.data(), wv.data(), lena, luparm.data(), parmlu.data(), a.data(),
+    lusol::raw::lu6sol(mode, m, n, v.data(), wv.data(), lena, luparm.data(), parmlu.data(), a.data(),
                   indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
                   locc.data(), locr.data(), inform);
     return inform;
   }
   void mul(Index mode, std::vector<double>& v, std::vector<double>& wv) {
-    lusol::lu6mul(mode, m, n, v.data(), wv.data(), lena, luparm.data(), parmlu.data(), a.data(),
+    lusol::raw::lu6mul(mode, m, n, v.data(), wv.data(), lena, luparm.data(), parmlu.data(), a.data(),
                   indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
                   locc.data(), locr.data());
   }
@@ -125,7 +125,7 @@ struct LU {
   }
   Index mod(Index mode, double beta, std::vector<double>& v, std::vector<double>& wv) {
     Index inform = -99;
-    lusol::lu8mod(mode, m, n, beta, v.data(), wv.data(), lena, luparm.data(), parmlu.data(),
+    lusol::raw::lu8mod(mode, m, n, beta, v.data(), wv.data(), lena, luparm.data(), parmlu.data(),
                   a.data(), indc.data(), indr.data(), p.data(), q.data(), lenc.data(),
                   lenr.data(), locc.data(), locr.data(), inform);
     return inform;
@@ -134,7 +134,7 @@ struct LU {
             std::vector<double>& wv) {
     Index inform = -99;
     double diag = 0, vnorm = 0;
-    lusol::lu8rpc(mode1, mode2, m, n, jrep, v.data(), wv.data(), lena, luparm.data(),
+    lusol::raw::lu8rpc(mode1, mode2, m, n, jrep, v.data(), wv.data(), lena, luparm.data(),
                   parmlu.data(), a.data(), indc.data(), indr.data(), p.data(), q.data(),
                   lenc.data(), lenr.data(), locc.data(), locr.data(), inform, diag, vnorm);
     return inform;
@@ -184,7 +184,7 @@ double lcol_growth(LU& f) {
   for (Index i = 0; i < f.m; ++i) {
     std::fill(v.begin(), v.end(), 0.0);
     v[static_cast<size_t>(i)] = 1.0;
-    lusol::lu6mul(1, f.m, f.n, v.data(), w.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+    lusol::raw::lu6mul(1, f.m, f.n, v.data(), w.data(), f.lena, f.luparm.data(), f.parmlu.data(),
                   f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
                   f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data());
     for (Index k = 0; k < f.m; ++k) g = std::max(g, std::abs(v[static_cast<size_t>(k)]));
@@ -310,7 +310,7 @@ void test_errors() {
         }
     f.indc[0] = 6;  // rows are 0..5
     Index inform = 0;
-    lusol::lu1fac(6, 6, nelem, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+    lusol::raw::lu1fac(6, 6, nelem, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                   f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                   f.lenr.data(), f.locc.data(), f.locr.data(), f.iploc.data(), f.iqloc.data(),
                   f.ipinv.data(), f.iqinv.data(), f.w.data(), inform);
@@ -325,7 +325,7 @@ void test_errors() {
     f.indc[1] = 0;
     f.indr[1] = 0;
     Index inform = 0;
-    lusol::lu1fac(2, 2, 2, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+    lusol::raw::lu1fac(2, 2, 2, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                   f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                   f.locc.data(), f.locr.data(), f.iploc.data(), f.iqloc.data(), f.ipinv.data(),
                   f.iqinv.data(), f.w.data(), inform);
@@ -357,14 +357,14 @@ void test_errors() {
   LU f(3, 3, 100, 3, 0);
   Index inform = 0;
   check(throws([&] {
-          lusol::lu1fac(0, 3, 0, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+          lusol::raw::lu1fac(0, 3, 0, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                         f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                         f.lenr.data(), f.locc.data(), f.locr.data(), f.iploc.data(),
                         f.iqloc.data(), f.ipinv.data(), f.iqinv.data(), f.w.data(), inform);
         }),
         "m = 0 rejected");
   check(throws([&] {
-          lusol::lu1fac(3, 3, 200, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+          lusol::raw::lu1fac(3, 3, 200, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                         f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                         f.lenr.data(), f.locc.data(), f.locr.data(), f.iploc.data(),
                         f.iqloc.data(), f.ipinv.data(), f.iqinv.data(), f.w.data(), inform);
@@ -407,7 +407,7 @@ void test_updates() {
           Index jrep = irand(0, n - 1);
           fill(v, m);
           for (Index i = 0; i < m; ++i) A(i, jrep) = v[static_cast<size_t>(i)];
-          lusol::lu8rpc(1, 1, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
+          lusol::raw::lu8rpc(1, 1, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
                         f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                         f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
                         inform, diag, vnorm);
@@ -420,7 +420,7 @@ void test_updates() {
           for (Index i = 0; i < m; ++i) B(i, n) = v[static_cast<size_t>(i)];
           A = B;
           f.n = ++n;
-          lusol::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(),
+          lusol::raw::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(),
                         f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                         f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
                         inform, diag, vnorm);
@@ -434,14 +434,14 @@ void test_updates() {
           }
           A = B;
           f.m = ++m;
-          lusol::lu8adr(f.m, f.n, wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+          lusol::raw::lu8adr(f.m, f.n, wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
                         f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
                         f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
         } else if (op == 5) {
           if (n <= 2) continue;
           name = "lu8dlc";
           Index jdel = irand(0, n - 1);
-          lusol::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+          lusol::raw::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                         f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                         f.lenr.data(), f.locc.data(), f.locr.data(), inform);
           Dense B(m, n - 1);
@@ -460,7 +460,7 @@ void test_updates() {
           for (Index j = 0; j < n; ++j)
             for (Index i = 0; i < m; ++i)
               A(i, j) += beta * v[static_cast<size_t>(i)] * wv[static_cast<size_t>(j)];
-          lusol::lu8mod(1, f.m, f.n, beta, v.data(), wv.data(), f.lena, f.luparm.data(),
+          lusol::raw::lu8mod(1, f.m, f.n, beta, v.data(), wv.data(), f.lena, f.luparm.data(),
                         f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                         f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
                         inform);
@@ -470,14 +470,14 @@ void test_updates() {
             Index irep = irand(0, m - 1);
             fill(wn, n);
             for (Index j = 0; j < n; ++j) A(irep, j) = wn[static_cast<size_t>(j)];
-            lusol::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
+            lusol::raw::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
                           f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                           f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                           f.locc.data(), f.locr.data(), inform);
           } else {
             name = "lu8dlr";
             Index idel = irand(0, m - 1);
-            lusol::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
+            lusol::raw::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
                           f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                           f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(),
                           f.locr.data(), inform);
@@ -491,7 +491,7 @@ void test_updates() {
         std::string tag = base + " step " + std::to_string(step) + " " + name;
         check(inform != 7 && inform != 8, tag + " inform " + std::to_string(inform));
         if (inform == 7 || inform == 8) break;
-        // Contract (lusol.hpp, "What the factors represent"): L*U = A - E,
+        // Contract (routines.hpp, "What the factors represent"): L*U = A - E,
         // where E gathers the rows of U deleted as negligible, each one
         // (L e_k) u' with max|u| <= Utol1 for lu8mod, lu8adr, lu8dlc (and
         // lu8dlr, lu8rpr through lu8mod), or max|u| = |diag| on exit for
@@ -748,13 +748,13 @@ void test_tight_storage_updates() {
           Index irep = irand(0, nn - 1);
           fill(wn);
           for (Index j = 0; j < nn; ++j) A(irep, j) = wn[static_cast<size_t>(j)];
-          lusol::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
+          lusol::raw::lu8rpr(1, 1, f.m, f.n, irep, v.data(), wv.data(), wn.data(), f.lena,
                         f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                         f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                         f.locc.data(), f.locr.data(), inform);
         } else {
           Index idel = irand(0, nn - 1);
-          lusol::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
+          lusol::raw::lu8dlr(1, f.m, f.n, idel, v.data(), wv.data(), f.lena, f.luparm.data(),
                         f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                         f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
                         inform);
@@ -861,7 +861,7 @@ void test_lu8dlc_rank_zero() {
   LU f(3, 3, 200, 3, 0);
   check(f.factor(A) == 1 && f.nrank() == 0, "lu8dlc rank 0: factor");
   Index inform = -99;
-  lusol::lu8dlc(f.m, f.n, 1, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
+  lusol::raw::lu8dlc(f.m, f.n, 1, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(),
                 f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(),
                 f.locc.data(), f.locr.data(), inform);
   f.n = 2;
@@ -887,7 +887,7 @@ void test_lu8rpc_rank_zero() {
                 double& diag, double& vnorm) {
     std::vector<double> wv(static_cast<size_t>(f.n), 0.0);
     Index inform = -99;
-    lusol::lu8rpc(mode1, mode2, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
+    lusol::raw::lu8rpc(mode1, mode2, f.m, f.n, jrep, v.data(), wv.data(), f.lena, f.luparm.data(),
                   f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                   f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(),
                   inform, diag, vnorm);
@@ -941,7 +941,7 @@ void test_lu8rpc_rank_zero() {
     std::vector<double> v(3, 0.0), wv(3, 0.0);
     Index inform = -99;
     double diag = -1, vnorm = -1;
-    lusol::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+    lusol::raw::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
                   f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
                   f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag,
                   vnorm);
@@ -981,7 +981,7 @@ Index call_adc(LU& f, std::vector<double>& v) {
   std::vector<double> wv(static_cast<size_t>(f.cap), 0.0);
   Index inform = -99;
   double diag = 0, vnorm = 0;
-  lusol::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+  lusol::raw::lu8adc(1, f.m, f.n, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
                 f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                 f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag, vnorm);
   return inform;
@@ -989,14 +989,14 @@ Index call_adc(LU& f, std::vector<double>& v) {
 Index call_adr(LU& f, std::vector<double>& w) {
   Index inform = -99;
   double diag = 0;
-  lusol::lu8adr(f.m, f.n, w.data(), f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+  lusol::raw::lu8adr(f.m, f.n, w.data(), f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                 f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                 f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
   return inform;
 }
 Index call_dlc(LU& f, Index jdel) {
   Index inform = -99;
-  lusol::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+  lusol::raw::lu8dlc(f.m, f.n, jdel, f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                 f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                 f.lenr.data(), f.locc.data(), f.locr.data(), inform);
   return inform;
@@ -1004,7 +1004,7 @@ Index call_dlc(LU& f, Index jdel) {
 Index call_dlr(LU& f, Index idel) {
   std::vector<double> v(static_cast<size_t>(f.cap)), w(static_cast<size_t>(f.cap));
   Index inform = -99;
-  lusol::lu8dlr(1, f.m, f.n, idel, v.data(), w.data(), f.lena, f.luparm.data(),
+  lusol::raw::lu8dlr(1, f.m, f.n, idel, v.data(), w.data(), f.lena, f.luparm.data(),
                 f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(), f.p.data(),
                 f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform);
   return inform;
@@ -1012,7 +1012,7 @@ Index call_dlr(LU& f, Index idel) {
 Index call_rpr(LU& f, Index mode1, Index mode2, Index irep, std::vector<double>& wnew) {
   std::vector<double> v(static_cast<size_t>(f.cap)), w(static_cast<size_t>(f.cap), 0.0);
   Index inform = -99;
-  lusol::lu8rpr(mode1, mode2, f.m, f.n, irep, v.data(), w.data(), wnew.data(), f.lena,
+  lusol::raw::lu8rpr(mode1, mode2, f.m, f.n, irep, v.data(), w.data(), wnew.data(), f.lena,
                 f.luparm.data(), f.parmlu.data(), f.a.data(), f.indc.data(), f.indr.data(),
                 f.p.data(), f.q.data(), f.lenc.data(), f.lenr.data(), f.locc.data(),
                 f.locr.data(), inform);
@@ -1307,7 +1307,7 @@ void test_add_rows_then_delete() {
     f.m += 1;
     Index inform = -99;
     double diag = 0;
-    lusol::lu8adr(f.m, f.n, wv.data(), f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
+    lusol::raw::lu8adr(f.m, f.n, wv.data(), f.lena, f.luparm.data(), f.parmlu.data(), f.a.data(),
                   f.indc.data(), f.indr.data(), f.p.data(), f.q.data(), f.lenc.data(),
                   f.lenr.data(), f.locc.data(), f.locr.data(), inform, diag);
     return inform;
@@ -1317,7 +1317,7 @@ void test_add_rows_then_delete() {
   check(addrow(1, 6.0) == 0 && factor_error(f, A) < 1e-14, "issue 7: add row 4 (dependent)");
   std::vector<double> v(6, 0.0), wv(6, 0.0);
   Index inform = -99;
-  lusol::lu8dlr(1, f.m, f.n, 3, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
+  lusol::raw::lu8dlr(1, f.m, f.n, 3, v.data(), wv.data(), f.lena, f.luparm.data(), f.parmlu.data(),
                 f.a.data(), f.indc.data(), f.indr.data(), f.p.data(), f.q.data(),
                 f.lenc.data(), f.lenr.data(), f.locc.data(), f.locr.data(), inform);
   Dense B(5, 6);

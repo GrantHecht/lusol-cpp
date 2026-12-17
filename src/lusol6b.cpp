@@ -10,7 +10,7 @@
 
 #include <algorithm>
 
-namespace lusol {
+namespace lusol::raw {
 
 using detail::kZero;
 using std::min;
@@ -165,4 +165,4 @@ L420:
   }
 }
 
-}  // namespace lusol
+}  // namespace lusol::raw

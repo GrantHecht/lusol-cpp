@@ -22,7 +22,7 @@
 #ifndef LUSOL_INTERNAL_HPP
 #define LUSOL_INTERNAL_HPP
 
-#include "lusol/lusol.hpp"
+#include "lusol/routines.hpp"
 
 #include <cmath>
 

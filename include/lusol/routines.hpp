@@ -5,9 +5,11 @@
 // lusol-cpp: an independent C++ port of LUSOL, the sparse LU factorization
 // package of the Systems Optimization Laboratory, Stanford University.
 //
-// This header declares the routine-level interface. Each function mirrors
-// the LUSOL routine of the same name (as exported by LUSOL's C interface,
-// clusol): same arguments, same storage layout, same return codes.
+// This header declares the routine-level interface, namespace lusol::raw.
+// Each function mirrors the LUSOL routine of the same name (as exported by
+// LUSOL's C interface, clusol): same arguments, same storage layout, same
+// return codes. The caller owns all storage. The class lusol::Factorization
+// (lusol/lusol.hpp) is built on these routines and owns its storage.
 //
 // Conventions of the routine-level interface
 // ------------------------------------------
@@ -120,8 +122,8 @@
 //    entry (lu1fac and every update with inform != 7 leave it so).
 //  * inform 7 (lena too small) from an update leaves the factors
 //    unusable: refactorize with a larger lena.
-#ifndef LUSOL_LUSOL_HPP
-#define LUSOL_LUSOL_HPP
+#ifndef LUSOL_ROUTINES_HPP
+#define LUSOL_ROUTINES_HPP
 
 #include <cstdint>
 
@@ -131,6 +133,8 @@ namespace lusol {
 // build of LUSOL (its makefile and C interface) uses 64-bit integers
 // throughout, so the port does too.
 using Index = std::int64_t;
+
+namespace raw {
 
 // lu1fac computes a factorization A = L*U of the sparse m x n matrix A,
 // given as nelem triples (a[l], indc[l], indr[l]) = (aij, i, j).
@@ -272,6 +276,7 @@ void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* v, d
             Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc,
             Index* locr, Index& inform);
 
+}  // namespace raw
 }  // namespace lusol
 
-#endif  // LUSOL_LUSOL_HPP
+#endif  // LUSOL_ROUTINES_HPP

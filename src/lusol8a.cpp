@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lusol {
+namespace lusol::raw {
 
 using detail::kZero;
 using std::abs;
@@ -292,4 +292,4 @@ L990:
   luparm[24] = lrow;
 }
 
-}  // namespace lusol
+}  // namespace lusol::raw

@@ -182,7 +182,7 @@ bit for bit. A later version will use a conventional C++ interface (named
 settings and statistics, an object that owns and grows its storage, status
 enums) in place of the arrays and `luparm`/`parmlu` below.
 
-`#include <lusol/lusol.hpp>`. Each function has the arguments of the LUSOL
+`#include <lusol/routines.hpp>`. Each function has the arguments of the LUSOL
 routine of the same name, as exported by the reference's C interface
 (`clusol.h`): integers are `lusol::Index` (`std::int64_t`, as in the reference
 build), arrays are passed as pointers to their first element, and every index
@@ -194,32 +194,32 @@ position of the row file). Where LUSOL uses 0 for "none" (no column, an
 unmarked column, a free slot, an empty row file), the port uses -1. Counts
 (lengths, rank, number of entries) are unchanged, so the last pivot is at
 position `nrank-1`. Entry `k` of `luparm` and `parmlu` is LUSOL's entry `k+1`
-(`luparm[5]` is LUSOL's `luparm(6)`); `include/lusol/lusol.hpp` has a table of
+(`luparm[5]` is LUSOL's `luparm(6)`); `include/lusol/routines.hpp` has a table of
 the `luparm` entries that says which are indices and which are counts. As in
 LUSOL, the caller provides arrays of the documented lengths, and the update
 routines require `locc[j] = -1` for every column on entry (`lu1fac` and the
 updates leave it so). The meaning of each parameter and return code is
-summarized in `include/lusol/lusol.hpp` and documented in full in the
+summarized in `include/lusol/routines.hpp` and documented in full in the
 reference source.
 
 ```cpp
-#include <lusol/lusol.hpp>
+#include <lusol/routines.hpp>
 
 // a, indc, indr (length lena) hold the nelem entries (aij, i, j), 0-based;
 // luparm/parmlu (30 each) hold the parameters (see examples/example.cpp).
 lusol::Index inform = 0;
-lusol::lu1fac(m, n, nelem, lena, luparm, parmlu, a, indc, indr, p, q,
+lusol::raw::lu1fac(m, n, nelem, lena, luparm, parmlu, a, indc, indr, p, q,
               lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv, w, inform);
 
 // Solve A x = b: v holds b on entry, x is returned in w.
-lusol::lu6sol(5, m, n, v, x, lena, luparm, parmlu, a, indc, indr, p, q,
+lusol::raw::lu6sol(5, m, n, v, x, lena, luparm, parmlu, a, indc, indr, p, q,
               lenc, lenr, locc, locr, inform);
 ```
 
 A complete program is in [`examples/example.cpp`](examples/example.cpp).
 
 Some behaviour of LUSOL that the port keeps, and that callers should know
-(details in `include/lusol/lusol.hpp`):
+(details in `include/lusol/routines.hpp`):
 
 * `parmlu[2]` (`small`) is an absolute drop tolerance. It is compared with
   each factor of a product, not with the product: `lu8mod` (and `lu8dlr`,
