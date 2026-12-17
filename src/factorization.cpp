@@ -252,7 +252,8 @@ namespace {
 template <InputIndex I>
 void check_csc_frame(const CscView<I>& A) {
   if (A.rows < 1 || A.cols < 0) bad("factorize: dimensions (rows >= 1, cols >= 0)");
-  if (static_cast<Index>(A.col_start.size()) != A.cols + 1)
+  // (cols >= 0 here: the comparison cannot overflow)
+  if (static_cast<std::uint64_t>(A.col_start.size()) != static_cast<std::uint64_t>(A.cols) + 1)
     bad("factorize: col_start must have cols + 1 entries");
   if (A.col_start[0] != 0) bad("factorize: col_start[0] must be 0");
 }
@@ -262,6 +263,7 @@ template <InputIndex I>
 Index check_csc_column(const CscView<I>& A, Index c) {
   const Index l1 = A.col_start[static_cast<std::size_t>(c)];
   const Index l2 = A.col_start[static_cast<std::size_t>(c + 1)];
+  if (l1 < 0) bad("factorize: col_start is negative at column " + std::to_string(c));
   if (l2 < l1) bad("factorize: col_start is decreasing at column " + std::to_string(c));
   if (l2 > static_cast<Index>(A.row_index.size()) || l2 > static_cast<Index>(A.values.size()))
     bad("factorize: row_index/values shorter than col_start says");
@@ -304,9 +306,13 @@ FactorStatus Factorization::factorize(const CscView<I>& A, const ColumnSelection
   std::int64_t nelem = 0;
   for (std::size_t k = 0; k < sel.columns.size(); ++k) {
     const Index c = sel.columns[k];
-    if (c < 0 || c >= A.cols + A.rows)
+    // c - A.cols cannot overflow: 0 <= A.cols <= c
+    if (c < 0 || (c >= A.cols && c - A.cols >= A.rows))
       bad("factorize: selected column " + std::to_string(c) + " out of range");
     nelem += c < A.cols ? check_csc_column(A, c) : 1;
+    // a column selected many times counts every time
+    if (nelem > (std::numeric_limits<std::int64_t>::max() >> 2))
+      bad("factorize: too many entries in the selected columns");
   }
   Impl& s = *impl_;
   return s.run(A.rows, nb, nelem, [&] {

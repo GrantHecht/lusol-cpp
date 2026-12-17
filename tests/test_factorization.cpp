@@ -549,6 +549,36 @@ void test_input_checks() {
         [&] { (void)f.factorize(lusol::CscView<Index>{3, 3, cs, ri, vv}); },
         "col_start beyond row_index throws");
   }
+  // A negative col_start entry of a selected column (only selected columns are
+  // read): the check comes before any indexing (ASan: no read before row_index).
+  const auto negative_start = [&](auto tag) {
+    using I = decltype(tag);
+    const std::vector<I> cs{0, -3, 2}, r{0, 1, 2};
+    const std::vector<I> sel{1};
+    const lusol::CscView<I> A{3, 2, cs, r, vv};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(A, lusol::ColumnSelection<I>{sel, 1.0}); },
+        "negative col_start of a selected column throws");
+    check_throws<std::invalid_argument>([&] { (void)f.factorize(A); },
+                                        "negative col_start throws (no selection)");
+    check(!f.has_factors(), "no factors after a negative col_start");
+  };
+  negative_start(std::int32_t{});
+  negative_start(std::int64_t{});
+  {
+    // Sizes at the limit of the index type: no overflow of cols + 1 or cols + rows.
+    const std::vector<Index> cs{0, 1, 2, 3};
+    check_throws<std::invalid_argument>(
+        [&] {
+          (void)f.factorize(lusol::CscView<Index>{3, std::numeric_limits<Index>::max(), cs, ri, vv});
+        },
+        "cols = max throws");
+    const lusol::CscView<Index> A{3, 3, cs, ri, vv};
+    const std::vector<Index> sel{std::numeric_limits<Index>::max()};
+    check_throws<std::invalid_argument>(
+        [&] { (void)f.factorize(A, lusol::ColumnSelection<Index>{sel, 1.0}); },
+        "selected column = max throws");
+  }
   {
     const std::vector<Index> cs{0, 1, 2, 3}, rbad{0, 3, 2};
     check_throws<std::invalid_argument>(
