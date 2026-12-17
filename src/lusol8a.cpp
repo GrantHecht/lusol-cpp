@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lusol::raw {
+namespace lusol::detail {
 
 using detail::kZero;
 using std::abs;
@@ -45,18 +45,13 @@ using std::abs;
 //              (diag much bigger than vnorm).
 //        =  7  if the update was not completed (lack of storage).
 //        =  8  if jrep is not between 0 and n-1.
-void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
-            double* __restrict w, Index lena, Index* __restrict luparm,
-            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict p, Index* __restrict q,
-            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform, double& diag, double& vnorm) {
-  detail::check_update_args("lu8rpc", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
-                            lenc, lenr, locc, locr);
-  detail::check_mode("lu8rpc", "mode1", mode1, 0, 1);
-  detail::check_mode("lu8rpc", "mode2", mode2, 0, 2);
-  detail::check_vector("lu8rpc", "v", v_, mode2 != 0);
-
+template <bool kGrow>
+void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
+              double* __restrict w, Index lena, Index* __restrict luparm, double* __restrict parmlu,
+              double* __restrict a, Index* __restrict indc, Index* __restrict indr,
+              Index* __restrict p, Index* __restrict q, Index* __restrict lenc,
+              Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
+              double& diag, double& vnorm, Growth* g) {
   bool singlr = false;
   Index iw = 0, j1 = 0, jsing = 0, klast = 0, krep = 0, l1 = 0, lenL = 0, lenU = 0;
   Index lrow = 0, nrank = 0, nrank0 = 0;
@@ -103,8 +98,9 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     // Insert into  U  any nonzeros in the top of  v.
     // row  p[klast]  will contain the last nonzero in pivotal order.
     // Note that  klast  will be in the range  -1 .. nrank-1.
-    detail::lu7add(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indr,
-                   p, lenr, locr, inform, klast, vnorm);
+    detail::lu7add<kGrow>(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indr, p,
+                          lenr, locr, inform, klast, vnorm, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
   }
 
@@ -135,8 +131,9 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
   } else if (nrank < m) {
     // Eliminate any "c"s (in either case).
     // Row p[nrank] may end up containing one nonzero.
-    detail::lu7elm(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indc,
-                   indr, p, q, lenr, locc, locr, inform, diag);
+    detail::lu7elm<kGrow>(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indc,
+                          indr, p, q, lenr, locc, locr, inform, diag, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
 
     if (inform == 1) {
@@ -203,8 +200,9 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     // q through q(klast), one past its end.
     detail::lu7cyc(krep, std::min(klast, n - 1), q);
 
-    detail::lu7for(m, n, krep, klast, lena, luparm, parmlu, lenL, lenU, lrow, a, indc, indr,
-                   p, q, lenr, locc, locr, inform, diag);
+    detail::lu7for<kGrow>(m, n, krep, klast, lena, luparm, parmlu, lenL, lenU, lrow, a, indc, indr,
+                          p, q, lenr, locc, locr, inform, diag, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
     krep = klast;
 
@@ -238,8 +236,9 @@ void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __re
     detail::lu7cyc(krep, nrank - 1, p);
     detail::lu7cyc(krep, n - 1, q);
 
-    detail::lu7for(m, n, krep, nrank - 1, lena, luparm, parmlu, lenL, lenU, lrow, a, indc,
-                   indr, p, q, lenr, locc, locr, inform, diag);
+    detail::lu7for<kGrow>(m, n, krep, nrank - 1, lena, luparm, parmlu, lenL, lenU, lrow, a, indc,
+                          indr, p, q, lenr, locc, locr, inform, diag, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
   }
 
@@ -290,6 +289,38 @@ L990:
   luparm[22] = lenL;
   luparm[23] = lenU;
   luparm[24] = lrow;
+}
+
+template void lu8rpc_t<false>(Index, Index, Index, Index, Index, double* __restrict,
+                              double* __restrict, Index, Index* __restrict, double* __restrict,
+                              double* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict, Index&,
+                              double&, double&, Growth*);
+template void lu8rpc_t<true>(Index, Index, Index, Index, Index, double* __restrict,
+                             double* __restrict, Index, Index* __restrict, double* __restrict,
+                             double* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict, Index&,
+                             double&, double&, Growth*);
+
+}  // namespace lusol::detail
+
+namespace lusol::raw {
+
+void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
+            double* __restrict w, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict p, Index* __restrict q,
+            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform, double& diag, double& vnorm) {
+  detail::check_update_args("lu8rpc", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
+                            lenc, lenr, locc, locr);
+  detail::check_mode("lu8rpc", "mode1", mode1, 0, 1);
+  detail::check_mode("lu8rpc", "mode2", mode2, 0, 2);
+  detail::check_vector("lu8rpc", "v", v_, mode2 != 0);
+  detail::lu8rpc_t<false>(mode1, mode2, m, n, jrep, v_, w, lena, luparm, parmlu, a, indc, indr, p,
+                          q, lenc, lenr, locc, locr, inform, diag, vnorm, nullptr);
 }
 
 }  // namespace lusol::raw

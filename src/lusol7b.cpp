@@ -175,13 +175,12 @@ L500:
 //
 // -- Feb 1985: First version.
 // 10 May 1988: First F77 version.
-void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c,
-            Index lena, Index* __restrict luparm, double* __restrict parmlu, Index& lenL,
-            Index& lenU, Index& lrow, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict ip, const Index* __restrict iq,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform) {
-
+template <bool kGrow>
+void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c, Index lena,
+            Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
+            Index& lrow, double* __restrict a, Index* __restrict indc, Index* __restrict indr,
+            Index* __restrict ip, const Index* __restrict iq, Index* __restrict lenr,
+            Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g) {
   bool cmprss = false, first = false, swap = false;
   Index i = 0, ilast = 0, iv = 0, iw = 0, jdiag = 0, jw = 0, k = 0, l = 0, lenv = 0;
   Index lenw = 0, lfree = 0, lv1 = 0, lv2 = 0, lw = 0, lw1 = 0, lw2 = 0, minfre = 0;
@@ -221,10 +220,25 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     // lusol7b.f calls lu1rec with the old 9-argument list (no ilast);
     // the call is made here with the current lu1rec argument list and
     // ilast is discarded.
+    {
+      Index delta = 0;
+      if (!grow_before_compression<kGrow>(g, kGrowLu7bak, lfree + 1, minfre, m, lenr, a, indc,
+                                           indr, lena, delta))
+        goto L970;
+      lfree += delta;
+    }
     lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     cmprss = true;
     nfree = lfree - lrow;
-    if (nfree < minfre) goto L970;
+    if (nfree < minfre) {
+      // Grow: the L file, with the multipliers stored so far at lfree+1..,
+      // moves to the end; the row file (and the markers on row iw) stays.
+      const Index old_lena = lena;
+      if (!grow_storage<kGrow>(g, kGrowLu7bak, lfree + 1, minfre - nfree, a, indc, indr, lena))
+        goto L970;
+      lfree += lena - old_lena;
+      nfree = lfree - lrow;
+    }
 
     // ---------------------------------------------------------------
     // We are about to set  v  =  v  +  ( - cv/cw ) * w.
@@ -350,5 +364,16 @@ L970:
 L990:
   return;
 }
+
+template void lu7bak<false>(Index, Index, Index, Index, const double* __restrict, Index,
+                            Index* __restrict, double* __restrict, Index&, Index&, Index&,
+                            double* __restrict, Index* __restrict, Index* __restrict,
+                            Index* __restrict, const Index* __restrict, Index* __restrict,
+                            Index* __restrict, Index* __restrict, Index&, Growth*);
+template void lu7bak<true>(Index, Index, Index, Index, const double* __restrict, Index,
+                           Index* __restrict, double* __restrict, Index&, Index&, Index&,
+                           double* __restrict, Index* __restrict, Index* __restrict,
+                           Index* __restrict, const Index* __restrict, Index* __restrict,
+                           Index* __restrict, Index* __restrict, Index&, Growth*);
 
 }  // namespace lusol::detail

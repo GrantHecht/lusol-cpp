@@ -164,6 +164,24 @@ enum class [[nodiscard]] FactorStatus : std::uint8_t {
   kOutOfStorage,     // StorageOptions::max_length reached; no factors
 };
 
+enum class [[nodiscard]] UpdateStatus : std::uint8_t {
+  kOk,            // factors updated, rank == min(rows, cols)
+  kSingular,      // factors updated, rank < min(rows, cols)
+  kUnstable,      // factors updated (rank() is current), but LUSOL's stability test
+                  //   failed: |diagonal| * relative_singularity_tolerance > norm. Column
+                  //   updates only. As in LUSOL this also happens when the new column
+                  //   has no part in the old rows of U (norm 0), for example when an
+                  //   update restores the rank. LUSOL's advice: refactorize.
+  kOutOfStorage,  // StorageOptions::max_length reached during the update; no factors
+};
+
+struct [[nodiscard]] UpdateResult {
+  UpdateStatus status = UpdateStatus::kOk;
+  int rank_change = 0;  // -1, 0 or +1
+  double diagonal = 0;  // new diagonal of U (column and row updates; else 0)
+  double norm = 0;      // 1-norm of the new column's part in U (column updates; else 0)
+};
+
 // What a solve reports besides its solution: residual is the 1-norm of the
 // components of the right-hand side that lie beyond the rank (rows p[k],
 // k >= rank()) after the solve with L (solve, solve_u) or with U'
@@ -238,6 +256,7 @@ struct URow {
 namespace detail {
 struct FactorizationAccess;  // the tests' read access
 struct WorkspaceAccess;
+struct SpikeAccess;
 }  // namespace detail
 
 // L^{-1} a for a column a, as solve_l computes it for an update (the first
@@ -251,6 +270,7 @@ class LSolvedColumn {
 
  private:
   friend class Factorization;
+  friend struct detail::SpikeAccess;
   std::vector<double> values_;
   std::uint64_t stamp_ = 0;
 };
@@ -387,6 +407,31 @@ class Factorization {
   void multiply_l_transpose(std::span<double> v) const;  // v (m) := L' v
   void multiply_u(std::span<const double> w, std::span<double> v) const;  // v (m) := U w (n)
   void multiply_u_transpose(std::span<const double> v, std::span<double> w) const;  // w := U'v
+
+  // ---- Updates (Bartels-Golub; LUSOL's lu8 routines) ------------------------
+  // Each needs has_factors(). Storage grows inside the update when needed
+  // (StorageOptions); the result does not depend on it. On kOutOfStorage, and
+  // if std::bad_alloc is thrown, the object holds no factors (copy the object
+  // first to be able to go back).
+  // Column j := a (m), or := the column whose L^{-1} a is `spike`.
+  UpdateResult replace_column(Index j, std::span<const double> a);
+  UpdateResult replace_column(Index j, const LSolvedColumn& spike);
+  // Append a as column n; cols() grows by one.
+  UpdateResult add_column(std::span<const double> a);
+  UpdateResult add_column(const LSolvedColumn& spike);
+  // Delete column j; columns j+1.. move to j..; cols() shrinks by one (needs cols() >= 2).
+  UpdateResult delete_column(Index j);
+  // Append `row` (n) as row m; rows() grows by one.
+  UpdateResult add_row(std::span<const double> row);
+  // Row i := `row` (n); the old row is computed from the factors.
+  UpdateResult replace_row(Index i, std::span<const double> row);
+  // Row i := 0, then rows i+1..m-1 move up one and the zero row becomes row
+  // m-1; rows() does not change (LUSOL's row deletion, lu8dlr).
+  UpdateResult zero_row_to_end(Index i);
+  // A := A + beta v w', v (m), w (n); or with y = L^{-1} v given.
+  UpdateResult rank_one_update(double beta, std::span<const double> v,
+                               std::span<const double> w);
+  UpdateResult rank_one_update(double beta, const LSolvedColumn& y, std::span<const double> w);
 
   // ---- Read access to the factors (needs has_factors()) ---------------------
   // Spans stay valid until the next non-const call.

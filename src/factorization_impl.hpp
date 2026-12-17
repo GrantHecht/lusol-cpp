@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "lusol/lusol.hpp"
+#include "lusol_internal.hpp"
 
 namespace lusol {
 
@@ -36,11 +37,13 @@ struct Factorization::Impl {
   std::vector<Index> indc, indr;
   std::vector<Index> p, q, lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv;
   std::vector<double> w;         // lu1fac's w: column flags of the factorization
-  std::vector<double> ws1, ws2;  // workspace of the non-const members
+  std::vector<double> ws1, ws2, ws3;  // workspace of the non-const members
   Index attempts = 0, growths = 0, updates = 0;
   Index fill0 = 0;           // lenL + lenU after the factorization
   std::uint32_t sticky = 0;  // RefactorizationReason bits set by updates
   std::uint64_t stamp = 0;   // changes whenever the factors change
+  // Growths in updates by place (detail::GrowthSite), for the tests.
+  std::array<Index, detail::kGrowthSites + 1> site_growths{};
 
   void ensure_dims(Index mm, Index nn);
   void ensure_storage(std::int64_t len);
@@ -56,9 +59,19 @@ struct Factorization::Impl {
   void lu6mul(Index mode, double* v, double* w) const;
   template <class Fill>
   FactorStatus run(Index mm, Index nn, std::int64_t nelem, Fill&& fill);
+
+  // Updates: `call` runs one lu8 routine (kGrow = true) on the Growth it is
+  // given; update() handles parameters, growth, statuses and failures.
+  template <class Call>
+  UpdateResult update(Call&& call);
+  static bool grow(detail::Growth& g, Index tail, Index need, int site);
 };
 
 namespace detail {
+struct SpikeAccess {
+  static std::uint64_t stamp(const LSolvedColumn& c) noexcept { return c.stamp_; }
+};
+
 struct WorkspaceAccess {
   static double* data(SolveWorkspace& ws) noexcept { return ws.buffer_.data(); }
 };
@@ -66,6 +79,24 @@ struct WorkspaceAccess {
 // Read access to the state, for the tests.
 struct FactorizationAccess {
   static const Factorization::Impl& impl(const Factorization& f) { return *f.impl_; }
+  // Moves the L file to the end of a storage `extra` entries longer, as a
+  // growth in an update does (the factors do not change).
+  static void relocate(Factorization& f, Index extra) {
+    Factorization::Impl& s = *f.impl_;
+    Growth g;
+    g.a = s.a.data();
+    g.indc = s.indc.data();
+    g.indr = s.indr.data();
+    g.lena = s.lena;
+    g.owner = &s;
+    const auto saved = s.opt.storage;
+    s.opt.storage.growth_factor = 1.0;
+    s.opt.storage.max_length = 0;
+    Factorization::Impl::grow(g, s.lena - s.luparm[22], extra, 0);
+    s.opt.storage = saved;
+    s.growths = 0;
+    s.site_growths.fill(0);
+  }
 };
 }  // namespace detail
 

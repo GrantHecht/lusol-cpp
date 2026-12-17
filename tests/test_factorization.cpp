@@ -138,7 +138,8 @@ Logical logical(Index m, Index n, Index lena, const Index* luparm, const double*
   r.p.assign(p, p + m);
   r.q.assign(q, q + n);
   // Counts and statistics that do not describe the storage layout.
-  for (int k : {10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 29}) r.ints.push_back(luparm[k]);
+  for (int k : {10, 11, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 29})
+    r.ints.push_back(luparm[k]);
   for (int k = 9; k <= 15; ++k) r.reals.push_back(parmlu[k]);
   if (!factors) return r;
   for (Index k = 0; k < r.rank; ++k) {  // rows of U in pivot order, entries in stored order
@@ -1046,8 +1047,9 @@ void repair_case(const Matrix& A, std::vector<Index> basis, lusol::Pivoting piv,
   if (st != lusol::FactorStatus::kOk || rounds > structural) {
     ++rs.failures;
     if (rs.failures <= 3) {
-      std::printf("repair failure: m %ld n %ld piv %d rounds %d structural %ld status %d rank %ld\n",
-                  (long)A.m, (long)A.n, (int)piv, rounds, (long)structural, (int)st, (long)f.rank());
+      std::printf(
+          "repair failure: m %ld n %ld piv %d rounds %d structural %ld status %d rank %ld\n",
+          (long)A.m, (long)A.n, (int)piv, rounds, (long)structural, (int)st, (long)f.rank());
       for (const auto& s : f.singularities())
         std::printf("  k %ld col %ld row %ld diag %g basis %ld\n", (long)s.position, (long)s.column,
                     (long)s.row, s.diagonal, (long)basis[s.column]);
@@ -1157,6 +1159,485 @@ void test_slack_repair() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+// A copy of an object's LUSOL arrays, updated with the routines of lusol::raw.
+struct RawState {
+  Index m = 0, n = 0, lena = 0;
+  std::vector<Index> luparm;
+  std::vector<double> parmlu, a;
+  std::vector<Index> indc, indr, p, q, lenc, lenr, locc, locr;
+  explicit RawState(const lusol::Factorization& f, Index room) {
+    const auto& s = lusol::detail::FactorizationAccess::impl(f);
+    m = s.m;
+    n = s.n;
+    lena = s.lena;
+    luparm.assign(s.luparm.begin(), s.luparm.end());
+    parmlu.assign(s.parmlu.begin(), s.parmlu.end());
+    a.assign(s.a.begin(), s.a.begin() + lena);
+    indc.assign(s.indc.begin(), s.indc.begin() + lena);
+    indr.assign(s.indr.begin(), s.indr.begin() + lena);
+    const auto cp = [&](std::vector<Index>& d, const std::vector<Index>& src, Index k) {
+      d.assign(static_cast<std::size_t>(k + room), -1);
+      std::copy(src.begin(), src.begin() + k, d.begin());
+    };
+    cp(p, s.p, m);
+    cp(lenr, s.lenr, m);
+    cp(locr, s.locr, m);
+    cp(q, s.q, n);
+    cp(lenc, s.lenc, std::max(n, luparm[19]));  // lenc[k], k < numL0: the columns of L0
+    cp(locc, s.locc, n);
+  }
+  Logical logical() const {
+    return ::logical(m, n, lena, luparm.data(), parmlu.data(), a.data(), indc.data(), indr.data(),
+                     p.data(), q.data(), lenr.data(), locr.data(), true);
+  }
+};
+
+struct Step {
+  int kind;
+  Index index;
+  double beta;
+  std::vector<double> x, y;  // the column/row/v and w
+};
+const char* kKind[] = {"replace_column",        "replace_column(spike)", "add_column",
+                       "add_column(spike)",     "delete_column",         "add_row",
+                       "replace_row",           "zero_row_to_end",       "rank_one_update",
+                       "rank_one_update(spike)"};
+
+Step random_step(Index m, Index n, Index cap) {
+  Step st{};
+  for (;;) {
+    st.kind = static_cast<int>(irand(0, 9));
+    if ((st.kind == 2 || st.kind == 3) && n >= cap) continue;
+    if (st.kind == 5 && m >= cap) continue;
+    if (st.kind == 4 && n < 2) continue;
+    break;
+  }
+  const auto sparse = [&](Index k, Index nz) {
+    std::vector<double> v(static_cast<std::size_t>(k), 0.0);
+    for (Index t = 0; t < nz; ++t) v[irand(0, k - 1)] = 2.0 * urand() - 1.0;
+    return v;
+  };
+  const bool dense = irand(0, 3) == 0;  // dense vectors fill the storage fast
+  switch (st.kind) {
+    case 0: case 1: case 2: case 3:
+      st.index = irand(0, n - 1);
+      st.x = sparse(m, dense ? m : irand(1, 4));
+      break;
+    case 4: st.index = irand(0, n - 1); break;
+    case 5: st.x = sparse(n, dense ? n : irand(1, 4)); break;
+    case 6: st.index = irand(0, m - 1); st.x = sparse(n, dense ? n : irand(1, 4)); break;
+    case 7: st.index = irand(0, m - 1); break;
+    default:
+      st.beta = 2.0 * urand() - 1.0;
+      st.x = sparse(m, dense ? m : irand(1, 3));
+      st.y = sparse(n, dense ? n : irand(1, 3));
+  }
+  return st;
+}
+
+lusol::UpdateResult apply(lusol::Factorization& f, const Step& st) {
+  lusol::LSolvedColumn spike;
+  switch (st.kind) {
+    case 0: return f.replace_column(st.index, st.x);
+    case 1: f.solve_l(st.x, spike); return f.replace_column(st.index, spike);
+    case 2: return f.add_column(st.x);
+    case 3: f.solve_l(st.x, spike); return f.add_column(spike);
+    case 4: return f.delete_column(st.index);
+    case 5: return f.add_row(st.x);
+    case 6: return f.replace_row(st.index, st.x);
+    case 7: return f.zero_row_to_end(st.index);
+    case 8: return f.rank_one_update(st.beta, st.x, st.y);
+    default: f.solve_l(st.x, spike); return f.rank_one_update(st.beta, spike, st.y);
+  }
+}
+
+// The same step with the routines of lusol::raw; returns inform.
+Index apply_raw(RawState& r, const Step& st, const lusol::Options& o) {
+  r.parmlu[1] = o.update_tolerance;
+  r.parmlu[2] = o.drop_tolerance;
+  r.parmlu[3] = o.singularity_tolerance;
+  r.parmlu[4] = o.relative_singularity_tolerance;
+  r.parmlu[5] = o.compression_factor;
+  Index inform = 0;
+  double diag = 0, vnorm = 0;
+  std::vector<double> v(static_cast<std::size_t>(std::max(r.m, r.n) + 2)),
+      w(static_cast<std::size_t>(std::max(r.m, r.n) + 2)), wnew = w;
+#define RAW_STATE                                                                         \
+  r.lena, r.luparm.data(), r.parmlu.data(), r.a.data(), r.indc.data(), r.indr.data(),    \
+      r.p.data(), r.q.data(), r.lenc.data(), r.lenr.data(), r.locc.data(), r.locr.data()
+  if (st.kind == 1 || st.kind == 3 || st.kind == 9) {  // the spike L^{-1} x
+    std::copy(st.x.begin(), st.x.end(), v.begin());
+    lusol::raw::lu6sol(1, r.m, r.n, v.data(), w.data(), r.lena, r.luparm.data(),
+                       r.parmlu.data(), r.a.data(), r.indc.data(), r.indr.data(), r.p.data(),
+                       r.q.data(), r.lenc.data(), r.lenr.data(), r.locc.data(), r.locr.data(),
+                       inform);
+  }
+  const bool spike = st.kind == 1 || st.kind == 3 || st.kind == 9;
+  if (!spike && !st.x.empty() && (st.kind <= 3 || st.kind >= 8))
+    std::copy(st.x.begin(), st.x.end(), v.begin());
+  switch (st.kind) {
+    case 0: case 1:
+      lusol::raw::lu8rpc(1, st.kind == 0 ? 1 : 2, r.m, r.n, st.index, v.data(), w.data(),
+                         RAW_STATE, inform, diag, vnorm);
+      break;
+    case 2: case 3:
+      ++r.n;
+      lusol::raw::lu8adc(st.kind == 2 ? 1 : 2, r.m, r.n, v.data(), w.data(), RAW_STATE, inform,
+                         diag, vnorm);
+      break;
+    case 4:
+      lusol::raw::lu8dlc(r.m, r.n, st.index, RAW_STATE, inform);
+      --r.n;
+      break;
+    case 5:
+      std::copy(st.x.begin(), st.x.end(), w.begin());
+      r.lenr[static_cast<std::size_t>(r.m)] = 0;  // as the class: the new row is empty
+      r.locr[static_cast<std::size_t>(r.m)] = 0;
+      ++r.m;
+      lusol::raw::lu8adr(r.m, r.n, w.data(), RAW_STATE, inform, diag);
+      break;
+    case 6:
+      std::copy(st.x.begin(), st.x.end(), wnew.begin());
+      lusol::raw::lu8rpr(1, 1, r.m, r.n, st.index, v.data(), w.data(), wnew.data(), RAW_STATE,
+                         inform);
+      break;
+    case 7:
+      lusol::raw::lu8dlr(1, r.m, r.n, st.index, v.data(), w.data(), RAW_STATE, inform);
+      break;
+    default:
+      std::fill(w.begin(), w.end(), 0.0);
+      std::copy(st.y.begin(), st.y.end(), w.begin());
+      lusol::raw::lu8mod(st.kind == 8 ? 1 : 2, r.m, r.n, st.beta, v.data(), w.data(), RAW_STATE,
+                         inform);
+  }
+#undef RAW_STATE
+  return inform;
+}
+
+bool same_result(const lusol::UpdateResult& x, const lusol::UpdateResult& y) {
+  return x.status == y.status && x.rank_change == y.rank_change &&
+         same_bits(x.diagonal, y.diagonal) && same_bits(x.norm, y.norm);
+}
+
+// R1: storage growth inside the updates gives bitwise the factors of a run with
+// ample storage, at every place where an update can run out of storage; the
+// class with ample storage equals the raw routines; the raw routines still
+// return inform 7 where the class grows.
+void test_update_growth_bitwise() {
+  std::array<Index, lusol::detail::kGrowthSites + 1> sites{};
+  Index steps = 0, grown_steps = 0, raw7 = 0, raw7_checked = 0;
+  for (int run = 0; run < 120; ++run) {
+    const int piv = run % 3;
+    const Index m = irand(4, 50), n = irand(4, 50);
+    const Matrix A = random_matrix(m, n, irand(2, 6), run % 4 ? 1.0 : 0.0);
+    lusol::Options o;
+    o.pivoting = static_cast<lusol::Pivoting>(piv);
+    o.storage.initial_length = 1;  // as tight as lu1fac allows
+    o.storage.growth_factor = 1.0;  // each growth adds only what is needed
+    lusol::Factorization tight(o), ample(o);
+    const auto s1 = tight.factorize(A.csc());
+    const auto s2 = ample.factorize(A.csc());
+    const std::string tag = " run " + std::to_string(run);
+    if (s1 != s2 || !tight.has_factors()) {
+      check(s1 == s2, "same factorization" + tag);
+      continue;
+    }
+    lusol::detail::FactorizationAccess::relocate(ample, 200000);
+    check(logical(ample) == logical(tight), "relocation keeps the factors" + tag);
+    RawState raw(ample, 400);
+    for (int t = 0; t < 120; ++t) {
+      const Step st = random_step(tight.rows(), tight.cols(), 70);
+      const std::string stag = tag + " step " + std::to_string(t) + " " + kKind[st.kind];
+      // The raw routine at the tight object's storage, on a copy: inform 7 where it grows.
+      RawState before(tight, 400);
+      const Index g0 = tight.statistics().storage_growths;
+      const lusol::UpdateResult rt = apply(tight, st);
+      const lusol::UpdateResult ra = apply(ample, st);
+      const Index inform = apply_raw(raw, st, o);
+      ++steps;
+      const Index grown = tight.statistics().storage_growths - g0;
+      if (grown > 0) {
+        ++grown_steps;
+        RawState r7 = before;
+        ++raw7_checked;
+        if (apply_raw(r7, st, o) == 7) ++raw7;
+      }
+      check(same_result(rt, ra), "same UpdateResult with growth and with ample storage" + stag);
+      check(rt.status != lusol::UpdateStatus::kOutOfStorage, "no storage failure" + stag);
+      check(inform != 7, "the ample storage is ample" + stag);
+      if (!tight.has_factors() || !ample.has_factors()) break;
+      check(logical(tight) == logical(ample),
+            "bitwise the same factors with growth and with ample storage" + stag);
+      check(logical(ample) == raw.logical(), "class equals the raw routines" + stag);
+    }
+    const auto& ts = lusol::detail::FactorizationAccess::impl(tight).site_growths;
+    for (int k = 1; k <= lusol::detail::kGrowthSites; ++k) sites[k] += ts[k];
+  }
+  std::printf("update growth: %ld steps, %ld grew; growths by place:", static_cast<long>(steps),
+              static_cast<long>(grown_steps));
+  const char* names[] = {"", "lu7add", "lu7elm", "lu7for", "lu7bak", "lu8adr", "lu8mod(w)",
+                         "lu8mod(row)", "lu8mod(iw)"};
+  for (int k = 1; k <= lusol::detail::kGrowthSites; ++k)
+    std::printf(" %s %ld", names[k], static_cast<long>(sites[k]));
+  std::printf("; raw routine inform 7 at the tight storage: %ld of %ld\n", static_cast<long>(raw7),
+              static_cast<long>(raw7_checked));
+  for (int k = 1; k <= lusol::detail::kGrowthSites; ++k)
+    check(sites[k] > 0, std::string("growth exercised at ") + names[k]);
+  check(raw7 == raw7_checked && raw7_checked > 0,
+        "where the class grows, the raw routine returns inform 7");
+}
+
+// Dense column-major copy of a matrix, for following updates explicitly.
+struct Dense {
+  Index m = 0, n = 0;
+  std::vector<double> v;  // v[i + j*m]
+  double& at(Index i, Index j) { return v[static_cast<std::size_t>(i + j * m)]; }
+  Matrix matrix() const {
+    Matrix A;
+    A.m = m;
+    A.n = n;
+    for (Index j = 0; j < n; ++j)
+      for (Index i = 0; i < m; ++i)
+        if (v[static_cast<std::size_t>(i + j * m)] != 0.0)
+          A.add(i, j, v[static_cast<std::size_t>(i + j * m)]);
+    A.finish();
+    return A;
+  }
+};
+
+Dense dense(const Matrix& A) {
+  Dense d{A.m, A.n, std::vector<double>(static_cast<std::size_t>(A.m * A.n), 0.0)};
+  for (std::size_t t = 0; t < A.ti.size(); ++t) d.at(A.ti[t], A.tj[t]) += A.tv[t];
+  return d;
+}
+
+// The updates do to A what their documentation says: after each, the factors
+// multiply out to the explicitly updated matrix; rank() and the statuses agree
+// with a fresh factorization's revealed rank where it is clear-cut.
+void test_update_semantics() {
+  Index steps = 0;
+  double worst = 0;
+  for (int run = 0; run < 60; ++run) {
+    const Index m = irand(3, 25), n = irand(3, 25);
+    Matrix A = random_matrix(m, n, irand(2, 5), 0.0);
+    Dense D = dense(A);
+    lusol::Factorization f;
+    if (f.factorize(A.csc()) == lusol::FactorStatus::kOutOfStorage) continue;
+    for (int t = 0; t < 60; ++t) {
+      const Step st = random_step(f.rows(), f.cols(), 40);
+      const Index fm = f.rows(), fn = f.cols();
+      const lusol::UpdateResult r = apply(f, st);
+      ++steps;
+      check(r.status != lusol::UpdateStatus::kOutOfStorage, "update has storage");
+      // The same change to D.
+      switch (st.kind) {
+        case 0: case 1:
+          for (Index i = 0; i < fm; ++i) D.at(i, st.index) = st.x[i];
+          break;
+        case 2: case 3:
+          D.v.insert(D.v.end(), st.x.begin(), st.x.end());
+          ++D.n;
+          break;
+        case 4:
+          D.v.erase(D.v.begin() + st.index * fm, D.v.begin() + (st.index + 1) * fm);
+          --D.n;
+          break;
+        default: {
+          Dense E{fm + (st.kind == 5 ? 1 : 0), fn,
+                  std::vector<double>(static_cast<std::size_t>((fm + (st.kind == 5)) * fn), 0.0)};
+          for (Index j = 0; j < fn; ++j)
+            for (Index i = 0; i < fm; ++i) {
+              double x = D.at(i, j);
+              if (st.kind == 6 && i == st.index) x = st.x[j];
+              if (st.kind >= 8) x += st.beta * st.x[i] * st.y[j];
+              Index ii = i;
+              if (st.kind == 7) {
+                if (i == st.index) continue;
+                if (i > st.index) ii = i - 1;
+              }
+              E.at(ii, j) = x;
+            }
+          if (st.kind == 5)
+            for (Index j = 0; j < fn; ++j) E.at(fm, j) = st.x[j];
+          D = E;
+        }
+      }
+      check(f.rows() == D.m && f.cols() == D.n, "dimensions follow the update");
+      // Factors times a random x equal D x.
+      std::vector<double> x(static_cast<std::size_t>(D.n)), y(static_cast<std::size_t>(D.m)),
+          z(static_cast<std::size_t>(D.m), 0.0);
+      for (auto& e : x) e = 2.0 * urand() - 1.0;
+      f.multiply(x, y);
+      double scale = 1.0, err = 0.0;
+      for (Index j = 0; j < D.n; ++j)
+        for (Index i = 0; i < D.m; ++i) {
+          z[i] += D.at(i, j) * x[j];
+          scale = std::max(scale, std::abs(D.at(i, j)));
+        }
+      for (Index i = 0; i < D.m; ++i) err = std::max(err, std::abs(y[i] - z[i]));
+      worst = std::max(worst, err / scale);
+      check(err <= 1e-8 * scale * static_cast<double>(D.n),
+            "factors multiply out to the updated matrix (run " + std::to_string(run) + " step " +
+                std::to_string(t) + " " + kKind[st.kind] + ")");
+      // Status and rank.
+      const Index full = std::min(f.rows(), f.cols());
+      check((r.status == lusol::UpdateStatus::kSingular) == (f.rank() < full) ||
+                r.status == lusol::UpdateStatus::kUnstable,
+            "kSingular exactly when rank() < min(rows, cols)");
+      check(f.rank() <= full, "rank() <= min(rows, cols)");
+      // R6: rank and orders stay current; singularities() and column_u_max() throw.
+      check_throws<std::logic_error>([&] { (void)f.singularities(); },
+                                     "singularities() throws after an update");
+      check_throws<std::logic_error>([&] { (void)f.column_u_max(0); },
+                                     "column_u_max() throws after an update");
+      check(f.row_order().size() == static_cast<std::size_t>(f.rows()) &&
+                f.column_order().size() == static_cast<std::size_t>(f.cols()),
+            "orders follow the dimensions");
+    }
+  }
+  std::printf("update semantics: %ld steps, worst relative product error %.3g\n",
+              static_cast<long>(steps), worst);
+}
+
+// The review's counterexamples for updates.
+void test_update_counterexamples() {
+  // R1: an update that needs more storage than the factorization left grows it.
+  for (Index n : {50, 100, 200, 300, 400}) {
+    Matrix A;
+    A.m = A.n = n;
+    for (Index j = 0; j < n; ++j) A.add(0, j, 1.0);
+    for (Index k = 1; k < n; ++k) {
+      A.add(k, k, 1.0);
+      if (k + 1 < n) A.add(k, k + 1, 100.0);
+    }
+    A.finish();
+    lusol::Factorization f;
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kOk, "R1 upper triangular factorizes");
+    const Index len0 = f.statistics().storage_length;
+    std::vector<double> col(static_cast<std::size_t>(n), 0.0);
+    col[0] = 1;
+    col[static_cast<std::size_t>(n - 1)] = 1;
+    const lusol::UpdateResult r = f.replace_column(0, col);
+    check(f.has_factors() && r.status != lusol::UpdateStatus::kOutOfStorage,
+          "R1 replace_column keeps the factors (n = " + std::to_string(n) + ")");
+    if (n == 400)
+      check(f.statistics().storage_length > len0, "R1 the storage grew inside the update");
+    // max_length too small: kOutOfStorage, no factors, object usable again.
+    lusol::Options o;
+    o.storage.max_length = len0;
+    lusol::Factorization g(o);
+    if (g.factorize(A.csc()) == lusol::FactorStatus::kOk &&
+        g.statistics().storage_length == len0) {
+      const lusol::UpdateResult r2 = g.replace_column(0, col);
+      if (n == 400) {
+        check(r2.status == lusol::UpdateStatus::kOutOfStorage && !g.has_factors(),
+              "R1 kOutOfStorage at max_length, and no factors");
+        check(g.rank() == 0, "rank() is 0 without factors");
+        check(g.factorize(A.csc()) == lusol::FactorStatus::kOk, "usable after kOutOfStorage");
+      }
+    }
+  }
+  // R2: an update that makes the matrix singular reports kSingular.
+  {
+    Matrix I;
+    I.m = I.n = 2;
+    I.add(0, 0, 1.0);
+    I.add(1, 1, 1.0);
+    I.finish();
+    lusol::Factorization f;
+    (void)f.factorize(I.csc());
+    const std::vector<double> col{1.0, 0.0};
+    const lusol::UpdateResult r = f.replace_column(1, col);
+    check(r.status == lusol::UpdateStatus::kSingular && r.rank_change == -1 && f.rank() == 1 &&
+              f.has_factors(),
+          "R2 a singular update reports kSingular, factors kept");
+    const std::vector<double> col2{0.0, 1.0};
+    const lusol::UpdateResult r2 = f.replace_column(1, col2);
+    // LUSOL's stability test fires here: the new column has no part in the
+    // old row of U (norm 0); the factors are fine.
+    check(r2.status == lusol::UpdateStatus::kUnstable && r2.norm == 0.0 && r2.rank_change == 1 &&
+              f.rank() == 2,
+          "R2 rank restored; reported as LUSOL reports it (kUnstable, norm 0)");
+    std::vector<double> x(2);
+    const std::vector<double> b{3.0, 5.0};
+    (void)f.solve(b, x);
+    check(x[0] == 3.0 && x[1] == 5.0, "R2 the restored factors solve exactly");
+  }
+  // R5: an L-solved column belongs to the factors it was computed with.
+  {
+    Matrix A;
+    A.m = A.n = 2;
+    A.add(0, 0, 2.0);
+    A.add(1, 1, 4.0);
+    A.add(0, 1, 1.0);
+    A.finish();
+    Matrix B = A;
+    B.tv = {5.0, 7.0, 3.0};
+    B.finish();
+    lusol::Factorization fa, fb;
+    (void)fa.factorize(A.csc());
+    (void)fb.factorize(B.csc());
+    lusol::LSolvedColumn sp;
+    const std::vector<double> col{1.0, 2.0};
+    fa.solve_l(col, sp);
+    check_throws<std::logic_error>([&] { (void)fb.replace_column(0, sp); },
+                                   "R5 another object's L-solved column is rejected");
+    lusol::Factorization copy = fa;
+    lusol::Factorization copy2 = fa;
+    check(copy.replace_column(0, sp).status == lusol::UpdateStatus::kOk,
+          "R5 a copy accepts the column while its factors are the same");
+    check_throws<std::logic_error>([&] { (void)copy.replace_column(1, sp); },
+                                   "R5 rejected after the factors changed");
+    check_throws<std::logic_error>([&] { (void)fa.add_column(lusol::LSolvedColumn{}); },
+                                   "R5 an empty LSolvedColumn is rejected");
+    // The spike form is the same update as the plain form, bitwise.
+    check(same_result(fa.replace_column(0, sp), copy2.replace_column(0, col)) &&
+              logical(fa) == logical(copy2),
+          "replace_column(j, spike) equals replace_column(j, a)");
+    check_throws<std::logic_error>([&] { (void)fa.rank_one_update(1.0, sp, col); },
+                                   "R5 an L-solved column from before an update is rejected");
+    check(fa.has_factors(), "a rejected column leaves the factors");
+  }
+  // R6: after a repair by update, singularities() throws instead of listing stale entries.
+  {
+    Matrix A;
+    A.m = A.n = 3;
+    A.add(0, 0, 1.0);
+    A.add(1, 1, 1.0);
+    A.add(0, 1, 1.0);
+    A.finish();
+    lusol::Factorization f;
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kSingular && f.singularities().size() == 1,
+          "R6 3x3 singular");
+    const std::vector<double> col{0.0, 0.0, 1.0};
+    const lusol::UpdateResult r = f.replace_column(2, col);
+    check(r.status != lusol::UpdateStatus::kSingular && r.rank_change == 1 && f.rank() == 3,
+          "R6 repaired by update; rank() is current");
+    check_throws<std::logic_error>([&] { (void)f.singularities(); },
+                                   "R6 singularities() throws after an update");
+  }
+  // Argument checks.
+  {
+    lusol::Factorization f;
+    check_throws<std::logic_error>([&] { (void)f.delete_column(0); }, "update without factors");
+    Matrix A = random_matrix(4, 4, 2, 0.0);
+    (void)f.factorize(A.csc());
+    const std::vector<double> four(4, 1.0), three(3, 1.0);
+    check_throws<std::invalid_argument>([&] { (void)f.replace_column(4, four); },
+                                        "column out of range");
+    check_throws<std::invalid_argument>([&] { (void)f.replace_column(0, three); },
+                                        "column of the wrong length");
+    check_throws<std::invalid_argument>([&] { (void)f.add_row(three); }, "row of the wrong length");
+    check_throws<std::invalid_argument>([&] { (void)f.zero_row_to_end(-1); },
+                                        "row out of range");
+    check(f.has_factors(), "a rejected argument leaves the factors");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1173,6 +1654,9 @@ int main(int argc, char** argv) {
   test_concurrent_solves();
   test_views();
   test_slack_repair();
+  test_update_growth_bitwise();
+  test_update_semantics();
+  test_update_counterexamples();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lusol::raw {
+namespace lusol::detail {
 
 using detail::kOne;
 using detail::kZero;
@@ -39,17 +39,13 @@ using std::abs;
 //
 // -- Feb 1985: Last  F66 version.
 // 12 May 1988: First F77 version.  Now uses lu8rpc.
-void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w,
-            Index lena, Index* __restrict luparm, double* __restrict parmlu,
-            double* __restrict a, Index* __restrict indc, Index* __restrict indr,
-            Index* __restrict p, Index* __restrict q, Index* __restrict lenc,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform, double& diag, double& vnorm) {
-  detail::check_update_args("lu8adc", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
-                            lenc, lenr, locc, locr);
-  detail::check_mode("lu8adc", "mode", mode, 1, 2);
-  detail::check_vector("lu8adc", "v", v_, true);
-
+template <bool kGrow>
+void lu8adc_t(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w, Index lena,
+              Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+              Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
+              Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
+              Index* __restrict locc, Index* __restrict locr, Index& inform, double& diag,
+              double& vnorm, Growth* g) {
   Index lprint = 0;
 
   lprint = luparm[1];
@@ -60,8 +56,8 @@ void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restr
   q[n - 1] = n - 1;
   luparm[1] = -1;
 
-  lu8rpc(0, mode, m, n, n - 1, v_, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc,
-         lenr, locc, locr, inform, diag, vnorm);
+  lu8rpc_t<kGrow>(0, mode, m, n, n - 1, v_, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc,
+                  lenr, locc, locr, inform, diag, vnorm, g);
 
   // (The reference prints a warning if the rank did not increase, or an
   // error message if inform = 7.)
@@ -87,14 +83,13 @@ void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restr
 //
 // -- Feb 1985: Last  F66 version.
 // 17 May 1988: First F77 version.
-void lu8adr(Index m, Index n, double* __restrict w, Index lena, Index* __restrict luparm,
-            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
-            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform, double& diag) {
-  detail::check_update_args("lu8adr", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
-                            lenc, lenr, locc, locr);
-  detail::check_vector("lu8adr", "w", w, true);
+template <bool kGrow>
+void lu8adr_t(Index m, Index n, double* __restrict w, Index lena, Index* __restrict luparm,
+              double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+              Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+              Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+              Index* __restrict locr, Index& inform, double& diag, Growth* g) {
+  (void)lenc;
 
   Index ilast = 0, j = 0, k = 0, kfirst = -1, lenl = 0, lenu = 0, lenw = 0, lrow = 0;
   Index minfre = 0, nfree = 0, nrank = 0, nrank1 = 0;
@@ -115,9 +110,18 @@ void lu8adr(Index m, Index n, double* __restrict w, Index lena, Index* __restric
   // lusol8b.f calls lu1rec with the old 9-argument list (no ilast);
   // the call is made here with the current lu1rec argument list and
   // ilast is discarded.
+  {
+    Index delta = 0;
+    if (!grow_before_compression<kGrow>(g, kGrowLu8adr, lena - lenl, minfre, m, lenr, a, indc,
+                                         indr, lena, delta))
+      goto L970;
+  }
   detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   nfree = lena - lenl - (lrow + 1);
-  if (nfree < minfre) goto L970;
+  if (nfree < minfre) {
+    if (!grow_storage<kGrow>(g, kGrowLu8adr, lena - lenl, minfre - nfree, a, indc, indr, lena))
+      goto L970;
+  }
 
   // Pack the nonzeros of  w  at the end of the row file.
   // Go backwards in order to set  kfirst.
@@ -149,8 +153,9 @@ L100:
 
     // Perform a forward sweep to eliminate subdiagonal elements.
     if (kfirst <= nrank1) {
-      detail::lu7for(m, n, kfirst, nrank1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                     indr, ip, iq, lenr, locc, locr, inform, diag);
+      detail::lu7for<kGrow>(m, n, kfirst, nrank1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
+                            indr, ip, iq, lenr, locc, locr, inform, diag, g);
+      reload_storage<kGrow>(g, a, indc, indr, lena);
       if (inform == 7) goto L970;
     }
 
@@ -209,13 +214,13 @@ L990:
 //
 // -- Feb 1985: Last  F66 version.
 // 17 May 1988: First F77 version.
-void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
-            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
-            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform) {
-  detail::check_update_args("lu8dlc", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
-                            lenc, lenr, locc, locr);
+template <bool kGrow>
+void lu8dlc_t(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
+              double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+              Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+              Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+              Index* __restrict locr, Index& inform, Growth* g) {
+  (void)lenc;
 
   Index i = 0, j = 0, k = 0, kdel = 0, l = 0, lenl = 0, lenu = 0, lr1 = 0, lr2 = 0;
   Index lrow = 0, n1 = 0, nrank = 0;
@@ -266,8 +271,9 @@ void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
     goto L990;
   }
 
-  detail::lu7for(m, n1, kdel, nrank - 1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc, indr,
-                 ip, iq, lenr, locc, locr, inform, diag);
+  detail::lu7for<kGrow>(m, n1, kdel, nrank - 1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
+                        indr, ip, iq, lenr, locc, locr, inform, diag, g);
+  reload_storage<kGrow>(g, a, indc, indr, lena);
   if (inform == 7) goto L970;
 
   // See if the rank decreased.
@@ -332,18 +338,12 @@ L990:
 //
 // -- Feb 1985: Last  F66 version.
 // 18 May 1988: First F77 version.
-void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
-            double* __restrict w_, Index lena, Index* __restrict luparm,
-            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict ip, Index* __restrict q,
-            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform) {
-  detail::check_update_args("lu8dlr", m, n, lena, luparm, parmlu, a, indc, indr, ip, q,
-                            lenc, lenr, locc, locr);
-  detail::check_mode("lu8dlr", "mode", mode, 1, 2);
-  detail::check_vector("lu8dlr", "v", v, true);
-  detail::check_vector("lu8dlr", "w", w_, true);
-
+template <bool kGrow>
+void lu8dlr_t(Index mode, Index m, Index n, Index idel, double* __restrict v, double* __restrict w_,
+              Index lena, Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+              Index* __restrict indc, Index* __restrict indr, Index* __restrict ip,
+              Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
+              Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g) {
   Index i = 0, k = 0, l = 0, l1 = 0, lenl = 0, lprint = 0;
   double beta = 0;
 
@@ -357,7 +357,7 @@ void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
       v[i] = kZero;
     }
     v[idel] = kOne;
-    lu6mul(6, m, n, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
+    raw::lu6mul(6, m, n, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
            locc, locr);
   }
 
@@ -371,8 +371,9 @@ void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
   beta = -kOne;
   luparm[1] = -1;
 
-  lu8mod(1, m, n, beta, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
-         locc, locr, inform);
+  lu8mod_t<kGrow>(1, m, n, beta, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc, lenr,
+                  locc, locr, inform, g);
+  reload_storage<kGrow>(g, a, indc, indr, lena);
   if (inform == 7) goto L970;
 
   // ------------------------------------------------------------------
@@ -448,18 +449,12 @@ L990:
 //
 // -- Mar 1985: Last  F66 version.
 // 18 May 1988: First F77 version.
-void lu8mod(Index mode, Index m, Index n, double beta, double* __restrict v,
-            double* __restrict w, Index lena, Index* __restrict luparm,
-            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
-            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform) {
-  detail::check_update_args("lu8mod", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
-                            lenc, lenr, locc, locr);
-  detail::check_mode("lu8mod", "mode", mode, 1, 2);
-  detail::check_vector("lu8mod", "v", v, true);
-  detail::check_vector("lu8mod", "w", w, true);
-
+template <bool kGrow>
+void lu8mod_t(Index mode, Index m, Index n, double beta, double* __restrict v, double* __restrict w,
+              Index lena, Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+              Index* __restrict indc, Index* __restrict indr, Index* __restrict ip,
+              Index* __restrict iq, Index* __restrict lenc, Index* __restrict lenr,
+              Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g) {
   bool singlr = false;
   Index i = 0, ilast = 0, iv = 0, iw = 0, j = 0, j1 = 0, jelm = 0, jsing = 0, jw = 0, k = 0;
   Index kfirst = -1, klast = -1, l1 = 0, lenl = 0, lenu = 0, lenw = 0, lfree = 0, lrow = 0;
@@ -502,8 +497,9 @@ L120:
   if (nrank < m) {
     jelm = -1;
 
-    detail::lu7elm(m, n, jelm, v, lena, luparm, parmlu, lenl, lenu, lrow, nrank, a, indc,
-                   indr, ip, iq, lenr, locc, locr, inform, diag);
+    detail::lu7elm<kGrow>(m, n, jelm, v, lena, luparm, parmlu, lenl, lenu, lrow, nrank, a, indc,
+                          indr, ip, iq, lenr, locc, locr, inform, diag, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
 
     if (inform == 1) nrank = nrank + 1;
@@ -529,8 +525,9 @@ L120:
   // ------------------------------------------------------------------
 L220:
   if (kfirst + 1 < klast) {
-    detail::lu7bak(m, n, kfirst, klast, v, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                   indr, ip, iq, lenr, locc, locr, inform);
+    detail::lu7bak<kGrow>(m, n, kfirst, klast, v, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
+                          indr, ip, iq, lenr, locc, locr, inform, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform != 0) goto L970;
   }
 
@@ -547,9 +544,21 @@ L220:
   // lusol8b.f calls lu1rec with the old 9-argument list (no ilast);
   // the call is made here with the current lu1rec argument list and
   // ilast is discarded.
+  {
+    Index delta = 0;
+    if (!grow_before_compression<kGrow>(g, kGrowLu8modW, lfree + 1, minfre, m, lenr, a, indc,
+                                         indr, lena, delta))
+      goto L970;
+    lfree += delta;
+  }
   detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   nfree = lfree - lrow;
-  if (nfree < minfre) goto L970;
+  if (nfree < minfre) {
+    const Index old_lena = lena;
+    if (!grow_storage<kGrow>(g, kGrowLu8modW, lfree + 1, minfre - nfree, a, indc, indr, lena))
+      goto L970;
+    lfree += lena - old_lena;
+  }
 
 L310:
   lw = lfree + 1;
@@ -586,9 +595,32 @@ L310:
     nfree = lfree - lrow;
     if (nfree >= minfre) goto L420;
     // (Old 9-argument lu1rec call in lusol8b.f; see above.)
+    {
+      Index delta = 0;
+      if (!grow_before_compression<kGrow>(g, kGrowLu8modRow, lw1, minfre, m, lenr, a, indc, indr,
+                                           lena, delta))
+        goto L970;
+      if (delta > 0) {
+        lw1 += delta;
+        lw2 += delta;
+        lfree += delta;
+        for (lw = lw1; lw <= lw2; ++lw) locc[indr[lw]] = lw;
+      }
+    }
     detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     nfree = lfree - lrow;
-    if (nfree < minfre) goto L970;
+    if (nfree < minfre) {
+      // Grow: w (packed at lw1..lw2) and the L file move to the end; so do
+      // the markers locc[j] on w.
+      const Index old_lena = lena;
+      if (!grow_storage<kGrow>(g, kGrowLu8modRow, lw1, minfre - nfree, a, indc, indr, lena))
+        goto L970;
+      const Index delta = lena - old_lena;
+      lw1 += delta;
+      lw2 += delta;
+      lfree += delta;
+      for (lw = lw1; lw <= lw2; ++lw) locc[indr[lw]] = lw;
+    }
 
     // ===============================================================
     // Set  v  =  v  +  wmult * w.
@@ -607,9 +639,30 @@ L310:
     nfree = lfree - lrow;
     if (nfree >= minfre) goto L500;
     // (Old 9-argument lu1rec call in lusol8b.f; see above.)
+    {
+      Index delta = 0;
+      if (!grow_before_compression<kGrow>(g, kGrowLu8modIw, lw1, minfre, m, lenr, a, indc, indr,
+                                           lena, delta))
+        goto L970;
+      if (delta > 0) {
+        lw1 += delta;
+        lw2 += delta;
+        lfree += delta;
+        for (lw = lw1; lw <= lw2; ++lw) locc[indr[lw]] = lw;
+      }
+    }
     detail::lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     nfree = lfree - lrow;
-    if (nfree < minfre) goto L970;
+    if (nfree < minfre) {
+      const Index old_lena = lena;
+      if (!grow_storage<kGrow>(g, kGrowLu8modIw, lw1, minfre - nfree, a, indc, indr, lena))
+        goto L970;
+      const Index delta = lena - old_lena;
+      lw1 += delta;
+      lw2 += delta;
+      lfree += delta;
+      for (lw = lw1; lw <= lw2; ++lw) locc[indr[lw]] = lw;
+    }
 
   L500:
     iw = ip[klast];
@@ -633,8 +686,9 @@ L310:
   if (kfirst > klast) {
     if (klast < nrank - 1) goto L900;
   } else {
-    detail::lu7for(m, n, kfirst, klast, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                   indr, ip, iq, lenr, locc, locr, inform, diag);
+    detail::lu7for<kGrow>(m, n, kfirst, klast, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
+                          indr, ip, iq, lenr, locc, locr, inform, diag, g);
+    reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
   }
 
@@ -665,8 +719,9 @@ L310:
       detail::lu7cyc(klast, nrank - 1, ip);
       detail::lu7cyc(klast, n - 1, iq);
 
-      detail::lu7for(m, n, klast, nrank - 1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                     indr, ip, iq, lenr, locc, locr, inform, diag);
+      detail::lu7for<kGrow>(m, n, klast, nrank - 1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
+                            indr, ip, iq, lenr, locc, locr, inform, diag, g);
+      reload_storage<kGrow>(g, a, indc, indr, lena);
       if (inform == 7) goto L970;
     }
 
@@ -753,20 +808,13 @@ L990:
 //
 // -- Mar 1985: Last  F66 version.
 // 18 May 1988: First F77 version.
-void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __restrict v,
-            double* __restrict w, double* __restrict wnew, Index lena,
-            Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
-            Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
-            Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
-            Index* __restrict locc, Index* __restrict locr, Index& inform) {
-  detail::check_update_args("lu8rpr", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
-                            lenc, lenr, locc, locr);
-  detail::check_mode("lu8rpr", "mode1", mode1, 0, 4);
-  if (mode1 <= 2) detail::check_mode("lu8rpr", "mode2", mode2, 0, 1);
-  detail::check_vector("lu8rpr", "v", v, true);
-  detail::check_vector("lu8rpr", "w", w, true);
-  detail::check_vector("lu8rpr", "wnew", wnew, mode1 <= 2 && mode2 > 0);
-
+template <bool kGrow>
+void lu8rpr_t(Index mode1, Index mode2, Index m, Index n, Index irep, double* __restrict v,
+              double* __restrict w, double* __restrict wnew, Index lena, Index* __restrict luparm,
+              double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+              Index* __restrict indr, Index* __restrict p, Index* __restrict q,
+              Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+              Index* __restrict locr, Index& inform, Growth* g) {
   Index i = 0, j = 0, lprint = 0;
   double beta = 0;
 
@@ -785,7 +833,7 @@ void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __re
       v[i] = kZero;
     }
     v[irep] = kOne;
-    lu6mul(6, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
+    raw::lu6mul(6, m, n, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
            locc, locr);
   }
 
@@ -811,8 +859,9 @@ void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __re
   if (mode1 == 4) beta = kOne;
   luparm[1] = -1;
 
-  lu8mod(1, m, n, beta, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
-         locc, locr, inform);
+  lu8mod_t<kGrow>(1, m, n, beta, v, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr, locc,
+                  locr, inform, g);
+  reload_storage<kGrow>(g, a, indc, indr, lena);
   if (inform == 7) goto L970;
   goto L990;
 
@@ -829,6 +878,159 @@ L980:
 L990:
   luparm[1] = lprint;
   luparm[9] = inform;
+}
+
+template void lu8adc_t<false>(Index, Index, Index, double* __restrict, double* __restrict, Index,
+                              Index* __restrict, double* __restrict, double* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index&, double&, double&,
+                              Growth*);
+template void lu8adc_t<true>(Index, Index, Index, double* __restrict, double* __restrict, Index,
+                             Index* __restrict, double* __restrict, double* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index&, double&, double&,
+                             Growth*);
+template void lu8adr_t<false>(Index, Index, double* __restrict, Index, Index* __restrict,
+                              double* __restrict, double* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index&, double&, Growth*);
+template void lu8adr_t<true>(Index, Index, double* __restrict, Index, Index* __restrict,
+                             double* __restrict, double* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index&, double&, Growth*);
+template void lu8dlc_t<false>(Index, Index, Index, Index, Index* __restrict, double* __restrict,
+                              double* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict, Index&,
+                              Growth*);
+template void lu8dlc_t<true>(Index, Index, Index, Index, Index* __restrict, double* __restrict,
+                             double* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict, Index&,
+                             Growth*);
+template void lu8dlr_t<false>(Index, Index, Index, Index, double* __restrict, double* __restrict,
+                              Index, Index* __restrict, double* __restrict, double* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index&, Growth*);
+template void lu8dlr_t<true>(Index, Index, Index, Index, double* __restrict, double* __restrict,
+                             Index, Index* __restrict, double* __restrict, double* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index&, Growth*);
+template void lu8mod_t<false>(Index, Index, Index, double, double* __restrict, double* __restrict,
+                              Index, Index* __restrict, double* __restrict, double* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index&, Growth*);
+template void lu8mod_t<true>(Index, Index, Index, double, double* __restrict, double* __restrict,
+                             Index, Index* __restrict, double* __restrict, double* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index&, Growth*);
+template void lu8rpr_t<false>(Index, Index, Index, Index, Index, double* __restrict,
+                              double* __restrict, double* __restrict, Index, Index* __restrict,
+                              double* __restrict, double* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index* __restrict, Index* __restrict,
+                              Index* __restrict, Index&, Growth*);
+template void lu8rpr_t<true>(Index, Index, Index, Index, Index, double* __restrict,
+                             double* __restrict, double* __restrict, Index, Index* __restrict,
+                             double* __restrict, double* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index* __restrict, Index* __restrict,
+                             Index* __restrict, Index&, Growth*);
+
+}  // namespace lusol::detail
+
+namespace lusol::raw {
+
+void lu8adc(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w,
+            Index lena, Index* __restrict luparm, double* __restrict parmlu,
+            double* __restrict a, Index* __restrict indc, Index* __restrict indr,
+            Index* __restrict p, Index* __restrict q, Index* __restrict lenc,
+            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
+            Index& inform, double& diag, double& vnorm) {
+  detail::check_update_args("lu8adc", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
+                            lenc, lenr, locc, locr);
+  detail::check_mode("lu8adc", "mode", mode, 1, 2);
+  detail::check_vector("lu8adc", "v", v_, true);
+  detail::lu8adc_t<false>(mode, m, n, v_, w, lena, luparm, parmlu, a, indc, indr, p, q, lenc, lenr,
+                          locc, locr, inform, diag, vnorm, nullptr);
+}
+
+void lu8adr(Index m, Index n, double* __restrict w, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform, double& diag) {
+  detail::check_update_args("lu8adr", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
+                            lenc, lenr, locc, locr);
+  detail::check_vector("lu8adr", "w", w, true);
+  detail::lu8adr_t<false>(m, n, w, lena, luparm, parmlu, a, indc, indr, ip, iq, lenc, lenr, locc,
+                          locr, inform, diag, nullptr);
+}
+
+void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform) {
+  detail::check_update_args("lu8dlc", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
+                            lenc, lenr, locc, locr);
+  detail::lu8dlc_t<false>(m, n, jdel, lena, luparm, parmlu, a, indc, indr, ip, iq, lenc, lenr, locc,
+                          locr, inform, nullptr);
+}
+
+void lu8dlr(Index mode, Index m, Index n, Index idel, double* __restrict v,
+            double* __restrict w_, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict ip, Index* __restrict q,
+            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform) {
+  detail::check_update_args("lu8dlr", m, n, lena, luparm, parmlu, a, indc, indr, ip, q,
+                            lenc, lenr, locc, locr);
+  detail::check_mode("lu8dlr", "mode", mode, 1, 2);
+  detail::check_vector("lu8dlr", "v", v, true);
+  detail::check_vector("lu8dlr", "w", w_, true);
+  detail::lu8dlr_t<false>(mode, m, n, idel, v, w_, lena, luparm, parmlu, a, indc, indr, ip, q, lenc,
+                          lenr, locc, locr, inform, nullptr);
+}
+
+void lu8mod(Index mode, Index m, Index n, double beta, double* __restrict v,
+            double* __restrict w, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+            Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+            Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform) {
+  detail::check_update_args("lu8mod", m, n, lena, luparm, parmlu, a, indc, indr, ip, iq,
+                            lenc, lenr, locc, locr);
+  detail::check_mode("lu8mod", "mode", mode, 1, 2);
+  detail::check_vector("lu8mod", "v", v, true);
+  detail::check_vector("lu8mod", "w", w, true);
+  detail::lu8mod_t<false>(mode, m, n, beta, v, w, lena, luparm, parmlu, a, indc, indr, ip, iq, lenc,
+                          lenr, locc, locr, inform, nullptr);
+}
+
+void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* __restrict v,
+            double* __restrict w, double* __restrict wnew, Index lena,
+            Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+            Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
+            Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
+            Index* __restrict locc, Index* __restrict locr, Index& inform) {
+  detail::check_update_args("lu8rpr", m, n, lena, luparm, parmlu, a, indc, indr, p, q,
+                            lenc, lenr, locc, locr);
+  detail::check_mode("lu8rpr", "mode1", mode1, 0, 4);
+  if (mode1 <= 2) detail::check_mode("lu8rpr", "mode2", mode2, 0, 1);
+  detail::check_vector("lu8rpr", "v", v, true);
+  detail::check_vector("lu8rpr", "w", w, true);
+  detail::check_vector("lu8rpr", "wnew", wnew, mode1 <= 2 && mode2 > 0);
+  detail::lu8rpr_t<false>(mode1, mode2, m, n, irep, v, w, wnew, lena, luparm, parmlu, a, indc, indr,
+                          p, q, lenc, lenr, locc, locr, inform, nullptr);
 }
 
 }  // namespace lusol::raw

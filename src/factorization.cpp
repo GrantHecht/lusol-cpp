@@ -84,6 +84,7 @@ void Factorization::Impl::ensure_dims(Index mm, Index nn) {
   grow(w, nn);
   grow(ws1, std::max(mm, nn) + 1);
   grow(ws2, std::max(mm, nn) + 1);
+  grow(ws3, std::max(mm, nn) + 1);
 }
 
 void Factorization::Impl::ensure_storage(std::int64_t len) {
@@ -128,6 +129,7 @@ FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fi
   growths = 0;
   updates = 0;
   sticky = 0;
+  site_growths.fill(0);
   luparm.fill(0);
   parmlu.fill(0.0);
   ensure_dims(mm, nn);
@@ -670,5 +672,264 @@ URow Factorization::u_row(Index k) const {
   const auto len = static_cast<std::size_t>(s.lenr[i] - 1);
   return {i, s.indr[l], s.a[l], {s.indr.data() + l + 1, len}, {s.a.data() + l + 1, len}};
 }
+
+}  // namespace lusol
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+namespace lusol {
+
+namespace {
+constexpr std::uint32_t kStickyUnstable = 1u << 2;
+constexpr std::uint32_t kStickyRankChanged = 1u << 3;
+}  // namespace
+
+// Called by an update routine that still lacks `need` free entries after a
+// compression: move [tail, lena) to the end of a longer storage.
+bool Factorization::Impl::grow(detail::Growth& g, Index tail, Index need, int site) {
+  Impl& s = *static_cast<Impl*>(g.owner);
+  const std::int64_t old_len = g.lena;
+  const std::int64_t least = old_len + need;
+  std::int64_t next = std::max(scaled(old_len, s.opt.storage.growth_factor), least);
+  const std::int64_t cap = s.opt.storage.max_length;
+  if (cap > 0) {
+    if (least > cap) return false;
+    next = std::min(next, cap);
+  }
+  const std::int64_t delta = next - old_len;
+  if (static_cast<std::int64_t>(s.a.size()) >= next) {
+    // Room in the allocation: move the tail within the arrays.
+    std::copy_backward(s.a.begin() + tail, s.a.begin() + old_len, s.a.begin() + next);
+    std::copy_backward(s.indc.begin() + tail, s.indc.begin() + old_len, s.indc.begin() + next);
+    std::copy_backward(s.indr.begin() + tail, s.indr.begin() + old_len, s.indr.begin() + next);
+  } else {
+    // All three arrays or none (std::bad_alloc leaves the old ones).
+    std::vector<double> a2(static_cast<std::size_t>(next));
+    std::vector<Index> c2(static_cast<std::size_t>(next)), r2(static_cast<std::size_t>(next));
+    std::copy(s.a.begin(), s.a.begin() + tail, a2.begin());
+    std::copy(s.indc.begin(), s.indc.begin() + tail, c2.begin());
+    std::copy(s.indr.begin(), s.indr.begin() + tail, r2.begin());
+    std::copy(s.a.begin() + tail, s.a.begin() + old_len, a2.begin() + tail + delta);
+    std::copy(s.indc.begin() + tail, s.indc.begin() + old_len, c2.begin() + tail + delta);
+    std::copy(s.indr.begin() + tail, s.indr.begin() + old_len, r2.begin() + tail + delta);
+    s.a.swap(a2);
+    s.indc.swap(c2);
+    s.indr.swap(r2);
+  }
+  s.lena = next;
+  ++s.growths;
+  ++s.site_growths[static_cast<std::size_t>(site)];
+  g.a = s.a.data();
+  g.indc = s.indc.data();
+  g.indr = s.indr.data();
+  g.lena = next;
+  return true;
+}
+
+template <class Call>
+UpdateResult Factorization::Impl::update(Call&& call) {
+  // The parameters the update routines read, from the current options.
+  parmlu[1] = opt.update_tolerance;
+  parmlu[2] = opt.drop_tolerance;
+  parmlu[3] = opt.singularity_tolerance;
+  parmlu[4] = opt.relative_singularity_tolerance;
+  parmlu[5] = opt.compression_factor;
+  const Index r0 = luparm[15];
+  stamp = detail::next_stamp();
+  detail::Growth g;
+  g.a = a.data();
+  g.indc = indc.data();
+  g.indr = indr.data();
+  g.lena = lena;
+  g.owner = this;
+  g.grow = &Impl::grow;
+  Index inform = 0;
+  double diag = 0, vnorm = 0;
+  try {
+    call(g, inform, diag, vnorm);
+  } catch (...) {
+    forget();
+    throw;
+  }
+  UpdateResult r;
+  if (inform == 7) {
+    forget();
+    r.status = UpdateStatus::kOutOfStorage;
+    return r;
+  }
+  if (inform < -1 || inform > 2) {
+    forget();
+    throw std::runtime_error("lusol: update failed (inform " + std::to_string(inform) + ")");
+  }
+  ++updates;
+  r.rank_change = static_cast<int>(luparm[15] - r0);
+  r.diagonal = diag;
+  r.norm = vnorm;
+  if (r.rank_change != 0) sticky |= kStickyRankChanged;
+  if (inform == 2) {
+    r.status = UpdateStatus::kUnstable;
+    sticky |= kStickyUnstable;
+  } else if (luparm[15] < std::min(m, n)) {
+    r.status = UpdateStatus::kSingular;
+  }
+  return r;
+}
+
+namespace {
+void check_spike(const LSolvedColumn& spike, std::uint64_t stamp, Index m, const char* who) {
+  if (spike.values().empty() || spike.values().size() != static_cast<std::size_t>(m) ||
+      detail::SpikeAccess::stamp(spike) != stamp)
+    misuse(std::string(who) +
+           ": the L-solved column was computed with other factors (or they changed since)");
+}
+}  // namespace
+
+#define LUSOL_STATE                                                                           \
+  g.lena, s.luparm.data(), s.parmlu.data(), g.a, g.indc, g.indr, s.p.data(), s.q.data(),     \
+      s.lenc.data(), s.lenr.data(), s.locc.data(), s.locr.data()
+
+UpdateResult Factorization::replace_column(Index j, std::span<const double> col) {
+  Impl& s = *impl_;
+  s.require_factors();
+  if (j < 0 || j >= s.n) bad("replace_column: column out of range");
+  check_size(col.size(), s.m, "replace_column: column");
+  std::copy(col.begin(), col.end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
+    detail::lu8rpc_t<true>(1, 1, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
+                           diag, vnorm, &g);
+  });
+}
+
+UpdateResult Factorization::replace_column(Index j, const LSolvedColumn& spike) {
+  Impl& s = *impl_;
+  s.require_factors();
+  if (j < 0 || j >= s.n) bad("replace_column: column out of range");
+  check_spike(spike, s.stamp, s.m, "replace_column");
+  std::copy(spike.values().begin(), spike.values().end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
+    detail::lu8rpc_t<true>(1, 2, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
+                           diag, vnorm, &g);
+  });
+}
+
+UpdateResult Factorization::add_column(std::span<const double> col) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_size(col.size(), s.m, "add_column: column");
+  try {
+    s.ensure_dims(s.m, s.n + 1);
+  } catch (...) {
+    s.forget();
+    throw;
+  }
+  std::copy(col.begin(), col.end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
+    ++s.n;
+    detail::lu8adc_t<true>(1, s.m, s.n, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform, diag,
+                           vnorm, &g);
+  });
+}
+
+UpdateResult Factorization::add_column(const LSolvedColumn& spike) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_spike(spike, s.stamp, s.m, "add_column");
+  try {
+    s.ensure_dims(s.m, s.n + 1);
+  } catch (...) {
+    s.forget();
+    throw;
+  }
+  std::copy(spike.values().begin(), spike.values().end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
+    ++s.n;
+    detail::lu8adc_t<true>(2, s.m, s.n, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform, diag,
+                           vnorm, &g);
+  });
+}
+
+UpdateResult Factorization::delete_column(Index j) {
+  Impl& s = *impl_;
+  s.require_factors();
+  if (j < 0 || j >= s.n) bad("delete_column: column out of range");
+  if (s.n < 2) bad("delete_column: the last column cannot be deleted");
+  return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
+    detail::lu8dlc_t<true>(s.m, s.n, j, LUSOL_STATE, inform, &g);
+    --s.n;
+  });
+}
+
+UpdateResult Factorization::add_row(std::span<const double> row) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_size(row.size(), s.n, "add_row: row");
+  try {
+    s.ensure_dims(s.m + 1, s.n);
+  } catch (...) {
+    s.forget();
+    throw;
+  }
+  std::copy(row.begin(), row.end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double& diag, double&) {
+    s.lenr[static_cast<std::size_t>(s.m)] = 0;  // lu8adr may compress with the new row
+    s.locr[static_cast<std::size_t>(s.m)] = 0;
+    ++s.m;
+    detail::lu8adr_t<true>(s.m, s.n, s.ws1.data(), LUSOL_STATE, inform, diag, &g);
+  });
+}
+
+UpdateResult Factorization::replace_row(Index i, std::span<const double> row) {
+  Impl& s = *impl_;
+  s.require_factors();
+  if (i < 0 || i >= s.m) bad("replace_row: row out of range");
+  check_size(row.size(), s.n, "replace_row: row");
+  std::copy(row.begin(), row.end(), s.ws3.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
+    // mode1 = 1: the old row is computed from the factors (into ws1).
+    detail::lu8rpr_t<true>(1, 1, s.m, s.n, i, s.ws2.data(), s.ws1.data(), s.ws3.data(),
+                           LUSOL_STATE, inform, &g);
+  });
+}
+
+UpdateResult Factorization::zero_row_to_end(Index i) {
+  Impl& s = *impl_;
+  s.require_factors();
+  if (i < 0 || i >= s.m) bad("zero_row_to_end: row out of range");
+  return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
+    detail::lu8dlr_t<true>(1, s.m, s.n, i, s.ws2.data(), s.ws1.data(), LUSOL_STATE, inform, &g);
+  });
+}
+
+UpdateResult Factorization::rank_one_update(double beta, std::span<const double> v,
+                                            std::span<const double> w) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_size(v.size(), s.m, "rank_one_update: v");
+  check_size(w.size(), s.n, "rank_one_update: w");
+  std::copy(v.begin(), v.end(), s.ws2.begin());
+  std::copy(w.begin(), w.end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
+    detail::lu8mod_t<true>(1, s.m, s.n, beta, s.ws2.data(), s.ws1.data(), LUSOL_STATE, inform,
+                           &g);
+  });
+}
+
+UpdateResult Factorization::rank_one_update(double beta, const LSolvedColumn& y,
+                                            std::span<const double> w) {
+  Impl& s = *impl_;
+  s.require_factors();
+  check_spike(y, s.stamp, s.m, "rank_one_update");
+  check_size(w.size(), s.n, "rank_one_update: w");
+  std::copy(y.values().begin(), y.values().end(), s.ws2.begin());
+  std::copy(w.begin(), w.end(), s.ws1.begin());
+  return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
+    detail::lu8mod_t<true>(2, s.m, s.n, beta, s.ws2.data(), s.ws1.data(), LUSOL_STATE, inform,
+                           &g);
+  });
+}
+
+#undef LUSOL_STATE
 
 }  // namespace lusol
