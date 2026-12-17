@@ -37,6 +37,11 @@
 
 namespace lusol {
 
+// The version of this library (as in CMake's project version).
+inline constexpr int kVersionMajor = 0;
+inline constexpr int kVersionMinor = 2;
+inline constexpr int kVersionPatch = 0;
+
 // Index types accepted in input views. Entries are copied into the 64-bit
 // internal storage, which LUSOL overwrites anyway.
 template <class I>
@@ -104,7 +109,8 @@ struct StorageOptions {
   // Length of the first attempt; 0 = the schedule
   //   max(initial_factor * nnz + 2 * (rows + cols), 10 * rows, 10 * cols, 10000),
   // nnz = entries of the input (selected columns). A nonzero value is used as
-  // given, raised to nnz + 1 if smaller.
+  // given, raised to the least length lu1fac accepts if smaller (nnz; with
+  // rook or complete pivoting also rows + 1 or cols + 1).
   std::int64_t initial_length = 0;
   double initial_factor = 5.0;
   // After an attempt that runs out of storage, the next length is
@@ -180,6 +186,20 @@ struct [[nodiscard]] UpdateResult {
   int rank_change = 0;  // -1, 0 or +1
   double diagonal = 0;  // new diagonal of U (column and row updates; else 0)
   double norm = 0;      // 1-norm of the new column's part in U (column updates; else 0)
+};
+
+enum class RefactorizationReason : std::uint32_t {
+  kUpdateCount = 1u << 0,          // RefactorizationPolicy::max_updates reached
+  kFill = 1u << 1,                 // RefactorizationPolicy::max_fill_ratio exceeded
+  kUnstableUpdate = 1u << 2,       // an update returned UpdateStatus::kUnstable
+  kRankChangedByUpdate = 1u << 3,  // an update changed the rank
+};
+struct RefactorizationAdvice {
+  std::uint32_t reasons = 0;  // bits of RefactorizationReason
+  bool due() const noexcept { return reasons != 0; }
+  bool has(RefactorizationReason r) const noexcept {
+    return (reasons & static_cast<std::uint32_t>(r)) != 0;
+  }
 };
 
 // What a solve reports besides its solution: residual is the 1-norm of the
@@ -432,6 +452,10 @@ class Factorization {
   UpdateResult rank_one_update(double beta, std::span<const double> v,
                                std::span<const double> w);
   UpdateResult rank_one_update(double beta, const LSolvedColumn& y, std::span<const double> w);
+
+  // Whether a refactorization is due by the policy and the updates' outcomes.
+  // The object only reports; the caller owns A and decides.
+  RefactorizationAdvice refactorization_advice() const noexcept;
 
   // ---- Read access to the factors (needs has_factors()) ---------------------
   // Spans stay valid until the next non-const call.

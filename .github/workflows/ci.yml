@@ -48,11 +48,13 @@ jobs:
       - name: Example
         shell: bash
         run: |
-          if [ -f build/examples/Release/lusol_example.exe ]; then
-            build/examples/Release/lusol_example.exe
-          else
-            build/examples/lusol_example
-          fi
+          for e in lusol_example lusol_factorization_example; do
+            if [ -f build/examples/Release/$e.exe ]; then
+              build/examples/Release/$e.exe
+            else
+              build/examples/$e
+            fi
+          done
 
       - name: Install and consume with find_package
         if: matrix.name != 'linux-asan-ubsan' && matrix.name != 'linux-tsan'

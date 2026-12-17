@@ -20,6 +20,91 @@ It follows the reference's algorithms exactly: the same pivot order, the same
 fill, the same storage layout, the same parameters (`luparm`, `parmlu`) and the
 same return codes. It has no dependencies beyond the C++ standard library.
 
+## Two layers
+
+* **The routines**, `#include <lusol/routines.hpp>`, namespace `lusol::raw`:
+  the ported LUSOL routines with LUSOL's arguments (caller-owned arrays,
+  `luparm`/`parmlu`, `inform` codes), 0-based. For code that already drives
+  LUSOL through its routine interface, and for anyone who needs a mode or an
+  array the class does not expose. See [The routines](#the-routines-lusolraw).
+* **The class**, `#include <lusol/lusol.hpp>`, `lusol::Factorization`: owns
+  the storage and calls the same routines. Named options for every LUSOL
+  parameter, status enums, solves, products, views of the factors, and the
+  updates, with the storage grown as needed. For new code. See
+  [The C++ interface](#the-c-interface).
+
+The class makes no decision of its own about the factors: it never
+refactorizes, repairs or scales by itself, and every LUSOL parameter can be
+set. Its own choices are listed under [Its own defaults](#its-own-defaults).
+Before version 1.0 either layer may change in a minor version (0.x).
+
+## The C++ interface
+
+```cpp
+#include <lusol/lusol.hpp>
+
+lusol::Options options;                    // LUSOL's typical values
+options.pivoting = lusol::Pivoting::kRook;
+lusol::Factorization lu(options);
+
+// A in compressed sparse columns (int32 or int64 indices), or as triplets
+// (lusol::TripletView); a lusol::ColumnSelection picks columns of [A, I].
+lusol::FactorStatus status = lu.factorize(lusol::CscView<int>{m, n, start, row, value});
+if (status == lusol::FactorStatus::kSingular) {
+  for (const lusol::Singularity& s : lu.singularities()) { /* s.column, s.row */ }
+}
+
+lu.solve(b, x);                            // A x = b
+lu.solve_transpose(c, y);                  // A' y = c
+lusol::UpdateResult r = lu.replace_column(j, a_new);
+if (lu.refactorization_advice().due()) { /* refactorize when it suits you */ }
+```
+
+A complete program (a basis of `[A, I]`, slack repair, 100 column
+replacements) is in
+[`examples/factorization_example.cpp`](examples/factorization_example.cpp).
+The header `include/lusol/lusol.hpp` documents every member. In short:
+
+* **Factorize** from CSC, from a selection of columns of `[A, slack*I]`, or
+  from triplets. Statuses: `kOk`, `kSingular` (factors usable;
+  `singularities()` lists the dependent columns with the row each would
+  pair with, for a slack repair), `kNonFiniteInput`, `kNoDiagonalPivot`
+  (symmetric pivoting), `kOutOfStorage` (only with a storage limit).
+* **Solve** with `A`, `A'`, `L`, `L'`, `U`, `U'`; multiply by the same. The
+  solves report the residual of a singular system (`SolveInfo::residual`).
+  The `const` overloads take a `lusol::SolveWorkspace` and may run from
+  several threads at once on one object.
+* **Update**: replace, add or delete a column; add, replace or zero a row;
+  a rank-one change `A + beta v w'`. Column updates and rank-one changes
+  also take the column already solved with `L` (`lusol::LSolvedColumn`),
+  as an FTRAN computes it; the object rejects one computed with other
+  factors.
+* **Read** the factors: pivot orders, entries of `L`, rows of `U`,
+  statistics.
+
+The storage is the object's own. A factorization that runs out of room is
+repeated with more, and an update that runs out grows the storage and
+continues; neither changes the result, which depends on the input and the
+options only (the result of `lu1fac` can depend on its storage length, so
+the lengths tried follow a fixed schedule rather than what was allocated
+before). `reserve()` allocates in advance.
+
+### Its own defaults
+
+`Options` has a field for every input parameter of LUSOL (`luparm`,
+`parmlu`), with LUSOL's documented typical values as defaults. The class
+adds three settings of its own:
+
+* `StorageOptions`: the storage schedule. The first length is computed from
+  the number of entries and the dimensions, each retry multiplies it by
+  `growth_factor` (2); `initial_length` sets the first length directly and
+  `max_length` limits it.
+* `RefactorizationPolicy`: when `refactorization_advice()` says a
+  refactorization is due: after 100 updates, when `L` and `U` have grown to
+  3 times their entries after the factorization, or after an update was
+  unstable or changed the rank. The object only advises.
+* `solve_zero_tolerance` = 0 (see [Other differences](#other-differences)).
+
 ## What is ported
 
 | Routine | Purpose |
@@ -158,7 +243,7 @@ one, and has a regression test in `tests/test_lusol.cpp`.
 ### Other differences
 
 * **Indexing.** The port is 0-based throughout, inside the routines as well
-  as at the interface (see [Interface](#interface-1)); LUSOL is 1-based. The
+  as at the interface (see [The routines](#the-routines-lusolraw)); LUSOL is 1-based. The
   arithmetic is unchanged.
 * **The compression limit is a 64-bit integer.** `lu1fad` (called by
   `lu1fac`; `lusol.f90:1532`, `int(Uspace*real(lfile))`) and `lu7for`
@@ -174,13 +259,27 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   mode 1 does nothing but call `lu6L`, so the result is the same; the port
   only skips the argument checks of its public `lu6sol`.
 
-## Interface
+* **In the C++ interface** (`lusol::Factorization`; the routines are not
+  affected):
+  * Solves treat entries with `|x| <= Options::solve_zero_tolerance` as zero,
+    default 0, so only exact zeros are skipped. LUSOL's solves use
+    `parmlu[2]` (`small`, default `3.0e-13`) there, which is absolute: a
+    right-hand side of size `1e-13` is then solved as zero. Set
+    `solve_zero_tolerance = drop_tolerance` for LUSOL's behaviour; the result
+    is then bitwise that of `lu6sol`. Factorizations and updates use
+    `drop_tolerance` as LUSOL does.
+  * `FactorStatus::kOk` means the rank equals `min(rows, cols)` and no column
+    within the rank is flagged. `lu1fac` returns `inform = 1` for every wide
+    matrix (`m < n`), also at full row rank; the class reports that case as
+    `kOk`.
+  * An update that runs out of storage grows it and continues where `lu8rpc`
+    and the other routines return `inform = 7` (factors lost). It gives
+    bitwise the factors that the same update gives with ample storage.
+    `UpdateStatus::kOutOfStorage` is reported only when
+    `StorageOptions::max_length` is reached.
+  * Options are validated (`std::invalid_argument`); LUSOL accepts any value.
 
-**The current interface is temporary and will change.** It mirrors LUSOL's
-routine-level C interface so the port can be checked against the reference
-bit for bit. A later version will use a conventional C++ interface (named
-settings and statistics, an object that owns and grows its storage, status
-enums) in place of the arrays and `luparm`/`parmlu` below.
+## The routines (`lusol::raw`)
 
 `#include <lusol/routines.hpp>`. Each function has the arguments of the LUSOL
 routine of the same name, as exported by the reference's C interface
@@ -209,14 +308,17 @@ reference source.
 // luparm/parmlu (30 each) hold the parameters (see examples/example.cpp).
 lusol::Index inform = 0;
 lusol::raw::lu1fac(m, n, nelem, lena, luparm, parmlu, a, indc, indr, p, q,
-              lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv, w, inform);
+                   lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv, w, inform);
 
 // Solve A x = b: v holds b on entry, x is returned in w.
 lusol::raw::lu6sol(5, m, n, v, x, lena, luparm, parmlu, a, indc, indr, p, q,
-              lenc, lenr, locc, locr, inform);
+                   lenc, lenr, locc, locr, inform);
 ```
 
 A complete program is in [`examples/example.cpp`](examples/example.cpp).
+
+The signatures are meant to stay as they are; a later version may change
+how the routines work inside (for speed), but not what they compute.
 
 Some behaviour of LUSOL that the port keeps, and that callers should know
 (details in `include/lusol/routines.hpp`):
@@ -262,8 +364,16 @@ when lusol-cpp is the top-level project, off otherwise).
 
 ## Status
 
-**Stages 1 (a faithful port) and 2 (0-based indexing throughout) are
-complete; the interface is still temporary (see [Interface](#interface-1)).**
+**Stages 1 (a faithful port), 2 (0-based indexing throughout) and 3 (the
+C++ interface) are complete.**
+
+* The class's tests (`tests/test_factorization.cpp`) compare it with the
+  routines it calls: its factorizations, solves, products and updates give
+  bitwise the results of the routines on the same input, and long random
+  sequences of updates started from the least storage `lu1fac` accepts, with
+  the storage grown as needed, give bitwise the factors of the same
+  sequences with ample storage, at each of the eight places where an update
+  can run out of storage.
 
 * Every routine listed above was compared with the reference Fortran (LUSOL
   `e35b66d`, built with gfortran) operation by operation: factorizations with

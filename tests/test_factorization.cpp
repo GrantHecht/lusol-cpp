@@ -125,6 +125,31 @@ struct Logical {
       if (!same_bits(reals[t], o.reals[t])) return false;
     return true;
   }
+  // Where two contents first differ (for failure messages).
+  std::string difference(const Logical& o) const {
+    char buf[200];
+    if (m != o.m || n != o.n || rank != o.rank) {
+      std::snprintf(buf, sizeof buf, "m n rank %ld %ld %ld / %ld %ld %ld", long(m), long(n),
+                    long(rank), long(o.m), long(o.n), long(o.rank));
+      return buf;
+    }
+    if (p != o.p) return "row order";
+    if (q != o.q) return "column order";
+    for (std::size_t t = 0; t < std::min(ints.size(), o.ints.size()); ++t)
+      if (ints[t] != o.ints[t]) {
+        std::snprintf(buf, sizeof buf, "integer %zu of %zu/%zu: %ld / %ld", t, ints.size(),
+                      o.ints.size(), long(ints[t]), long(o.ints[t]));
+        return buf;
+      }
+    if (ints.size() != o.ints.size()) return "number of integers";
+    for (std::size_t t = 0; t < std::min(reals.size(), o.reals.size()); ++t)
+      if (!same_bits(reals[t], o.reals[t])) {
+        std::snprintf(buf, sizeof buf, "real %zu of %zu: %.17g / %.17g", t, reals.size(),
+                      reals[t], o.reals[t]);
+        return buf;
+      }
+    return reals.size() != o.reals.size() ? "number of reals" : "none";
+  }
 };
 
 // Logical content from raw LUSOL arrays.
@@ -1370,8 +1395,16 @@ void test_update_growth_bitwise() {
       check(rt.status != lusol::UpdateStatus::kOutOfStorage, "no storage failure" + stag);
       check(inform != 7, "the ample storage is ample" + stag);
       if (!tight.has_factors() || !ample.has_factors()) break;
-      check(logical(tight) == logical(ample),
-            "bitwise the same factors with growth and with ample storage" + stag);
+      const Logical lt = logical(tight), la = logical(ample);
+      if (!(lt == la) && g_failures < 3) {
+        const auto& ts = lusol::detail::FactorizationAccess::impl(tight).site_growths;
+        std::printf("first difference%s (%ld growths in the step; totals by place:", stag.c_str(),
+                    static_cast<long>(grown));
+        for (int k = 1; k <= lusol::detail::kGrowthSites; ++k)
+          std::printf(" %ld", static_cast<long>(ts[k]));
+        std::printf("): %s\n", lt.difference(la).c_str());
+      }
+      check(lt == la, "bitwise the same factors with growth and with ample storage" + stag);
       check(logical(ample) == raw.logical(), "class equals the raw routines" + stag);
     }
     const auto& ts = lusol::detail::FactorizationAccess::impl(tight).site_growths;
@@ -1638,11 +1671,78 @@ void test_update_counterexamples() {
   }
 }
 
+// Refactorization advice: reports, never acts.
+void test_refactorization_advice() {
+  using R = lusol::RefactorizationReason;
+  Matrix A = random_matrix(30, 30, 3);  // diagonally dominant: nonsingular
+  lusol::Options o;
+  o.refactorization.max_updates = 5;
+  o.refactorization.max_fill_ratio = 1e9;
+  lusol::Factorization f(o);
+  check(!f.refactorization_advice().due(), "no advice without factors");
+  check(f.factorize(A.csc()) == lusol::FactorStatus::kOk, "advice matrix factorizes");
+  check(!f.refactorization_advice().due(), "no advice after factorize");
+  Index done = 0;
+  for (int attempt = 0; done < 5 && attempt < 1000; ++attempt) {
+    std::vector<double> col(30, 0.0);
+    col[static_cast<std::size_t>(irand(0, 29))] = 1.0;
+    col[static_cast<std::size_t>(irand(0, 29))] = 0.5;
+    lusol::Factorization keep = f;
+    const lusol::UpdateResult r = f.replace_column(irand(0, 29), col);
+    if (r.status != lusol::UpdateStatus::kOk || r.rank_change != 0) {
+      f = keep;  // only clean updates here
+      continue;
+    }
+    ++done;
+    check(f.refactorization_advice().has(R::kUpdateCount) == (done >= 5),
+          "kUpdateCount from max_updates on");
+  }
+  check(f.statistics().updates == 5, "updates counted");
+  check(!f.refactorization_advice().has(R::kFill), "no kFill below the ratio");
+  lusol::Options o2 = o;
+  o2.refactorization.max_fill_ratio = 1.0;
+  f.set_options(o2);  // the policy is read when asked
+  const lusol::Statistics st = f.statistics();
+  const bool grew = st.l_nonzeros + st.u_nonzeros >
+                    lusol::detail::FactorizationAccess::impl(f).fill0;
+  check(f.refactorization_advice().has(R::kFill) == grew, "kFill when nnz(L)+nnz(U) grew");
+  (void)f.factorize(A.csc());
+  check(!f.refactorization_advice().due(), "factorize clears the advice");
+  // kRankChangedByUpdate and kUnstableUpdate stay set until the next factorize.
+  Matrix I;
+  I.m = I.n = 2;
+  I.add(0, 0, 1.0);
+  I.add(1, 1, 1.0);
+  I.finish();
+  lusol::Factorization g;
+  (void)g.factorize(I.csc());
+  const std::vector<double> e0{1.0, 0.0}, e1{0.0, 1.0};
+  (void)g.replace_column(1, e0);
+  check(g.refactorization_advice().has(R::kRankChangedByUpdate) &&
+            !g.refactorization_advice().has(R::kUnstableUpdate),
+        "kRankChangedByUpdate after a rank change");
+  (void)g.replace_column(1, e1);
+  check(g.refactorization_advice().has(R::kUnstableUpdate), "kUnstableUpdate after kUnstable");
+  (void)g.factorize(I.csc());
+  check(!g.refactorization_advice().due(), "and cleared by factorize");
+  check(lusol::kVersionMajor == 0 && lusol::kVersionMinor == 2 && lusol::kVersionPatch == 0,
+        "version 0.2.0");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-  (void)argc;
-  (void)argv;
+  // lusol_factorization_tests growth <seed>...: only the update-growth test,
+  // once per seed (for longer runs than the default one).
+  if (argc > 2 && std::string(argv[1]) == "growth") {
+    for (int k = 2; k < argc; ++k) {
+      rng.seed(std::stoull(argv[k]));
+      std::printf("seed %s: ", argv[k]);
+      test_update_growth_bitwise();
+    }
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
   test_options_validation();
   test_input_forms_and_raw_agreement();
   test_result_independent_of_history();
@@ -1657,6 +1757,7 @@ int main(int argc, char** argv) {
   test_update_growth_bitwise();
   test_update_semantics();
   test_update_counterexamples();
+  test_refactorization_advice();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

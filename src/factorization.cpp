@@ -681,11 +681,6 @@ URow Factorization::u_row(Index k) const {
 
 namespace lusol {
 
-namespace {
-constexpr std::uint32_t kStickyUnstable = 1u << 2;
-constexpr std::uint32_t kStickyRankChanged = 1u << 3;
-}  // namespace
-
 // Called by an update routine that still lacks `need` free entries after a
 // compression: move [tail, lena) to the end of a longer storage.
 bool Factorization::Impl::grow(detail::Growth& g, Index tail, Index need, int site) {
@@ -767,10 +762,11 @@ UpdateResult Factorization::Impl::update(Call&& call) {
   r.rank_change = static_cast<int>(luparm[15] - r0);
   r.diagonal = diag;
   r.norm = vnorm;
-  if (r.rank_change != 0) sticky |= kStickyRankChanged;
+  if (r.rank_change != 0)
+    sticky |= static_cast<std::uint32_t>(RefactorizationReason::kRankChangedByUpdate);
   if (inform == 2) {
     r.status = UpdateStatus::kUnstable;
-    sticky |= kStickyUnstable;
+    sticky |= static_cast<std::uint32_t>(RefactorizationReason::kUnstableUpdate);
   } else if (luparm[15] < std::min(m, n)) {
     r.status = UpdateStatus::kSingular;
   }
@@ -931,5 +927,19 @@ UpdateResult Factorization::rank_one_update(double beta, const LSolvedColumn& y,
 }
 
 #undef LUSOL_STATE
+
+RefactorizationAdvice Factorization::refactorization_advice() const noexcept {
+  const Impl& s = *impl_;
+  RefactorizationAdvice r;
+  if (s.state != Impl::State::kFactors) return r;
+  const RefactorizationPolicy& pol = s.opt.refactorization;
+  r.reasons = s.sticky;
+  if (s.updates >= pol.max_updates)
+    r.reasons |= static_cast<std::uint32_t>(RefactorizationReason::kUpdateCount);
+  const double fill = static_cast<double>(s.luparm[22] + s.luparm[23]);
+  if (fill > pol.max_fill_ratio * static_cast<double>(s.fill0))
+    r.reasons |= static_cast<std::uint32_t>(RefactorizationReason::kFill);
+  return r;
+}
 
 }  // namespace lusol
