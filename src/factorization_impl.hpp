@@ -49,6 +49,13 @@ struct Factorization::Impl {
   void ensure_storage(std::int64_t len);
   void load_parameters();
   void forget() noexcept;
+  // Does [ptr, ptr + bytes) share an address with any array of this object?
+  bool owns(const void* ptr, std::size_t bytes) const noexcept;
+  // Throws std::invalid_argument if it does (the caller changed nothing yet).
+  void reject_own(const void* ptr, std::size_t bytes, const char* what) const;
+  template <InputIndex I>
+  void reject_own_csc(const CscView<I>& a) const;
+  Index u_count() const noexcept;  // entries of U, counted (rows of the rank's pivots)
   bool full_rank() const noexcept;
   void require_order() const;
   void require_factors() const;

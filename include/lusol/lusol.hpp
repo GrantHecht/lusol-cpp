@@ -179,6 +179,13 @@ enum class [[nodiscard]] UpdateStatus : std::uint8_t {
                   //   has no part in the old rows of U (norm 0), for example when an
                   //   update restores the rank. LUSOL's advice: refactorize.
   kOutOfStorage,  // StorageOptions::max_length reached during the update; no factors
+  kNonFiniteInput,  // beta or an entry of a vector (or of an L-solved column) is NaN or
+                    //   Inf. Checked before anything is touched: the factors, the rank,
+                    //   the update count and the advice are exactly as before the call and
+                    //   remain usable, and an LSolvedColumn made from them stays valid.
+                    //   (The status factorize uses for such input; there the factors are
+                    //   lost, here the old ones are kept.) Not checked: values that turn
+                    //   non-finite by overflow inside the update.
 };
 
 struct [[nodiscard]] UpdateResult {
@@ -337,9 +344,18 @@ class Factorization {
   void reserve(Index rows, Index cols, std::int64_t storage_length);
 
   // ---- Factorize. Replaces any previous factors. -------------------------
-  // On kNonFiniteInput, kNoDiagonalPivot, kOutOfStorage, and when an exception
-  // is thrown, the object holds no factors. An attempt that runs out of storage
-  // is repeated with more (StorageOptions).
+  // The arguments are validated first (sizes, col_start, index ranges, the
+  // views not pointing into this object's own storage, e.g. into row_order(),
+  // column_order() or u_row()): if that throws std::invalid_argument, nothing
+  // has started and the object is exactly as before the call, old factors
+  // included. From then on the old factors are gone: kNonFiniteInput,
+  // kNoDiagonalPivot, kOutOfStorage, and any exception thrown later (a
+  // duplicate (row, column) entry, which lu1fac finds, is reported as
+  // std::invalid_argument but is such a later failure; std::bad_alloc) leave
+  // the object without factors, otherwise valid. An attempt that runs out of
+  // storage is repeated with more (StorageOptions).
+  // An input view that overlaps an array of this object throws before anything
+  // changes: copy the data first, if you need it.
   template <InputIndex I>
   FactorStatus factorize(const CscView<I>& a);
   template <InputIndex I>
@@ -420,6 +436,15 @@ class Factorization {
   // ---- Products with the factors ------------------------------------------
   // With L*U, the matrix the factors represent (it differs from the input by
   // the dropped entries): y (m) = L U x (n); x (n) = (L U)' y (m).
+  // solve_l, solve_l_transpose, multiply_l and multiply_l_transpose work in
+  // place on their one vector. In every function with two vectors, other than
+  // solve and solve_transpose, the two must not share any address, not even
+  // partly (the routines read one while writing the other): std::invalid_argument
+  // is thrown, before anything is written. In solve(b, x), solve_transpose(c, y)
+  // and multiply_transpose(y, x, ws) the input is copied first, so the two may
+  // be the same vector, and may overlap. solve_l(a, out) needs a to be other
+  // than out.values(). A vector that is written must not point into this
+  // object's own storage (std::invalid_argument).
   void multiply(std::span<const double> x, std::span<double> y) const;
   void multiply_transpose(std::span<const double> y, std::span<double> x,
                           SolveWorkspace& ws) const;
@@ -429,7 +454,10 @@ class Factorization {
   void multiply_u_transpose(std::span<const double> v, std::span<double> w) const;  // w := U'v
 
   // ---- Updates (Bartels-Golub; LUSOL's lu8 routines) ------------------------
-  // Each needs has_factors(). Storage grows inside the update when needed
+  // Each needs has_factors(). The data is copied before anything changes: an
+  // input that points into this object's own storage (a view of u_row(), for
+  // example) throws std::invalid_argument, and non-finite data returns
+  // UpdateStatus::kNonFiniteInput with the factors untouched. Storage grows inside the update when needed
   // (StorageOptions); the result does not depend on it. On kOutOfStorage, and
   // if std::bad_alloc is thrown, the object holds no factors (copy the object
   // first to be able to go back).
@@ -454,7 +482,10 @@ class Factorization {
   UpdateResult rank_one_update(double beta, const LSolvedColumn& y, std::span<const double> w);
 
   // Whether a refactorization is due by the policy and the updates' outcomes.
-  // The object only reports; the caller owns A and decides.
+  // The object only reports; the caller owns A and decides. The fill is
+  // l_nonzeros + u_nonzeros as statistics() reports them, the entries of U
+  // counted from the row lengths (LUSOL's own counter can fall short); the
+  // count costs O(rank()) per call.
   RefactorizationAdvice refactorization_advice() const noexcept;
 
   // ---- Read access to the factors (needs has_factors()) ---------------------
