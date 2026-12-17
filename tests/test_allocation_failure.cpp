@@ -37,6 +37,7 @@ std::atomic<long> g_fail_at{0};
 std::atomic<long> g_news{0};
 std::atomic<long> g_deletes{0};
 std::atomic<long> g_since_arm{0};  // allocations since the hook was armed
+long g_thrown = 0;                 // bad_alloc exceptions caught by the tests
 
 void arm(long k) {
   g_since_arm = 0;
@@ -111,15 +112,39 @@ Matrix make_matrix(Index n, std::uint64_t seed) {
   return a;
 }
 
-// New and delete since a start point. (Computed before the message of a check is
-// built: building it allocates.)
+// Allocations that a caught std::bad_alloc leaves behind in the C++ runtime
+// itself (none with libstdc++ and libc++), measured on a plain throw and catch.
+long g_per_throw = 0;
+void arm(long k);
+long disarm();
+
+// New and delete since a start point; the difference must be the runtime's share of
+// the exceptions caught since. (Computed before the message of a check is built:
+// building it allocates.)
 struct Balance {
-  long news0 = g_news.load(), deletes0 = g_deletes.load();
-  bool even() const { return g_news.load() - news0 == g_deletes.load() - deletes0; }
+  long news0 = g_news.load(), deletes0 = g_deletes.load(), thrown0 = g_thrown;
+  bool even() const {
+    return g_news.load() - news0 - (g_deletes.load() - deletes0) == g_per_throw * (g_thrown - thrown0);
+  }
   std::string text() const {
-    return std::to_string(g_news.load() - news0) + " / " + std::to_string(g_deletes.load() - deletes0);
+    return std::to_string(g_news.load() - news0) + " / " + std::to_string(g_deletes.load() - deletes0) +
+           " with " + std::to_string(g_thrown - thrown0) + " exceptions";
   }
 };
+
+void calibrate() {
+  const long n0 = g_news.load(), d0 = g_deletes.load();
+  for (int k = 0; k < 8; ++k) {
+    arm(1);
+    try {
+      char* p = new char[16];
+      delete[] p;
+    } catch (const std::bad_alloc&) {
+    }
+    disarm();
+  }
+  g_per_throw = ((g_news.load() - n0) - (g_deletes.load() - d0)) / 8;
+}
 
 bool same_bits(double x, double y) { return std::memcmp(&x, &y, sizeof x) == 0; }
 
@@ -175,6 +200,7 @@ int sweep(const std::string& what, const lusol::Factorization& base, Call&& call
       call(f);
     } catch (const std::bad_alloc&) {
       thrown = true;
+      ++g_thrown;
     } catch (...) {
       disarm();
       check(false, what + ": an exception other than bad_alloc at allocation " + std::to_string(k));
@@ -318,6 +344,7 @@ void test_update_growth() {
       (void)victim.replace_column(jg, colg);
     } catch (const std::bad_alloc&) {
       thrown = true;
+      ++g_thrown;
     }
     disarm();
     check(thrown && !victim.has_factors(), "replace_column (growing): the first allocation did not fail");
@@ -367,6 +394,8 @@ void test_update_dimensions() {
 }  // namespace
 
 int main() {
+  calibrate();
+  std::printf("runtime allocations left per caught bad_alloc: %ld\n", g_per_throw);
   test_factorize();
   test_update_growth();
   test_update_dimensions();
