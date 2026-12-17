@@ -599,3 +599,76 @@ void Factorization::multiply_u_transpose(std::span<const double> v, std::span<do
 }
 
 }  // namespace lusol
+
+// ---------------------------------------------------------------------------
+// Rank evidence and views of the factors
+// ---------------------------------------------------------------------------
+
+namespace lusol {
+
+void Factorization::Impl::require_fresh() const {
+  require_order();
+  if (updates > 0)
+    misuse("singularities() and column_u_max() describe the last factorization; "
+           "the factors were updated since");
+}
+
+std::vector<Singularity> Factorization::singularities() const {
+  const Impl& s = *impl_;
+  s.require_fresh();
+  const Index r = s.luparm[15];
+  const bool kept = s.state == Impl::State::kFactors;
+  std::vector<Singularity> out;
+  for (Index k = 0; k < std::max(s.m, s.n); ++k) {
+    const Index j = k < s.n ? s.q[k] : -1;
+    const Index i = k < s.m ? s.p[k] : -1;
+    const bool beyond = k >= r;
+    const bool flagged = j >= 0 && s.w[j] <= 0.0;
+    if (!beyond && !flagged) continue;
+    double d = 0;
+    if (!beyond) d = kept ? std::abs(s.a[s.locr[i]]) : std::abs(s.w[j]);
+    out.push_back({k, j, i, d});
+  }
+  return out;
+}
+
+double Factorization::column_u_max(Index j) const {
+  const Impl& s = *impl_;
+  s.require_fresh();
+  if (j < 0 || j >= s.n) bad("column_u_max: column out of range");
+  return std::abs(s.w[j]);
+}
+
+double Factorization::pivot(Index k) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  if (k < 0 || k >= s.luparm[15]) bad("pivot: position out of range");
+  return s.a[s.locr[s.p[k]]];
+}
+
+Index Factorization::l_size() const noexcept {
+  return has_factors() ? impl_->luparm[22] : 0;
+}
+Index Factorization::l_initial_size() const noexcept {
+  return has_factors() ? impl_->luparm[20] : 0;
+}
+
+LEntry Factorization::l_entry(Index t) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  if (t < 0 || t >= s.luparm[22]) bad("l_entry: index out of range");
+  const std::int64_t l = s.lena - 1 - t;
+  return {s.indc[l], s.indr[l], s.a[l]};
+}
+
+URow Factorization::u_row(Index k) const {
+  const Impl& s = *impl_;
+  s.require_factors();
+  if (k < 0 || k >= s.luparm[15]) bad("u_row: position out of range");
+  const Index i = s.p[k];
+  const Index l = s.locr[i];
+  const auto len = static_cast<std::size_t>(s.lenr[i] - 1);
+  return {i, s.indr[l], s.a[l], {s.indr.data() + l + 1, len}, {s.a.data() + l + 1, len}};
+}
+
+}  // namespace lusol

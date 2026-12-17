@@ -49,6 +49,7 @@ struct Factorization::Impl {
   bool full_rank() const noexcept;
   void require_order() const;
   void require_factors() const;
+  void require_fresh() const;  // a factorization and no update since
   // lu6sol and lu6mul on copies of luparm/parmlu; lu6sol with parmlu[2] = small.
   // lu6sol returns the residual (parmlu[19]).
   double lu6sol(Index mode, double* v, double* w, double small) const;

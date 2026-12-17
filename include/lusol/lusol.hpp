@@ -176,6 +176,14 @@ struct SolveInfo {
   double residual = 0;
 };
 
+// A position of the pivot sequence judged dependent at the last factorization.
+struct Singularity {
+  Index position;   // k
+  Index column;     // q[k], or -1 if k >= cols (a tall matrix's unpivoted row)
+  Index row;        // p[k], or -1 if k >= rows (a wide matrix's surplus column)
+  double diagonal;  // |U_kk| if k < rank(), else 0
+};
+
 struct Statistics {
   // Of the last factorization (LUSOL's names in parentheses).
   Index rank = 0;                  // current rank (nrank)
@@ -207,6 +215,24 @@ struct Statistics {
   Index factor_attempts = 0;          // lu1fac runs of the last factorize (1 = first fit)
   Index storage_growths = 0;          // growths in updates since the factorization
   Index compressions = 0;             // ncp
+};
+
+// One elementary operation of L^{-1}: v[row] += value * v[pivot_row]. L^{-1}
+// applies entries 0, 1, ..., l_size()-1 in this order; the first
+// l_initial_size() come from the factorization, the rest from updates.
+struct LEntry {
+  Index row;
+  Index pivot_row;
+  double value;
+};
+
+// One row of U: U(row, column) = diagonal, U(row, columns[t]) = values[t].
+struct URow {
+  Index row;
+  Index column;
+  double diagonal;
+  std::span<const Index> columns;
+  std::span<const double> values;
 };
 
 namespace detail {
@@ -303,6 +329,30 @@ class Factorization {
   std::span<const Index> row_order() const noexcept;     // p, rows() entries
   std::span<const Index> column_order() const noexcept;  // q, cols() entries
 
+  // Rank evidence of the last factorization. After an update they throw
+  // std::logic_error: the factors no longer match them.
+  //
+  // singularities(): every position k that lies beyond the rank or whose
+  // diagonal was flagged (Utol1, Utol2), in increasing k. LUSOL's slack repair
+  // of a square basis B replaces column `column` of B by the unit column
+  // e_row (a slack) for every entry, then factorizes again. What is
+  // guaranteed (shown in the tests):
+  //   * If every entry lies beyond the rank, one round gives a B that is
+  //     nonsingular in exact arithmetic: row p[k] is not a pivot row of L, so
+  //     L^{-1} e_p[k] = e_p[k], and the repaired B equals L times a matrix
+  //     whose pivotal block is the old U(0:rank, 0:rank).
+  //   * An entry within the rank (a small diagonal) has no such property: the
+  //     repaired B can be singular again, and another round is needed.
+  //   * With ColumnSelection::slack_value = +1 or -1, distinct unit columns
+  //     are slacks that lu1fac pivots first and never flags, and each round
+  //     turns at least one other column (structural, or a repeated slack) into
+  //     a new slack: the rounds end with kOk after at most as many rounds as B
+  //     has such other columns.
+  std::vector<Singularity> singularities() const;
+  // |w[j]| of lu1fac for column j: max |U(:, j)| at the factorization (with
+  // keep_factors = false: the diagonal of U in column j).
+  double column_u_max(Index j) const;
+
   // ---- Solves (rows() = m, cols() = n) -------------------------------------
   // x (n) solves A x = b (m); y (m) solves A' y = c (n). For singular or
   // rectangular A the solution is LUSOL's: components beyond the rank are zero.
@@ -337,6 +387,14 @@ class Factorization {
   void multiply_l_transpose(std::span<double> v) const;  // v (m) := L' v
   void multiply_u(std::span<const double> w, std::span<double> v) const;  // v (m) := U w (n)
   void multiply_u_transpose(std::span<const double> v, std::span<double> w) const;  // w := U'v
+
+  // ---- Read access to the factors (needs has_factors()) ---------------------
+  // Spans stay valid until the next non-const call.
+  double pivot(Index k) const;            // U_kk, k < rank()
+  Index l_size() const noexcept;          // number of LEntry
+  Index l_initial_size() const noexcept;  // of which from the factorization
+  LEntry l_entry(Index t) const;          // t < l_size()
+  URow u_row(Index k) const;              // the row of U at position k < rank()
 
  private:
   friend struct detail::FactorizationAccess;

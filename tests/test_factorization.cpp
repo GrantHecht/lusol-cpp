@@ -910,6 +910,253 @@ void test_concurrent_solves() {
   check(total == nthreads * per, "concurrent const solves equal the serial results");
 }
 
+// ---------------------------------------------------------------------------
+// Views of L and U, pivots, singularities, slack repair
+// ---------------------------------------------------------------------------
+
+void test_views() {
+  for (int piv = 0; piv < 3; ++piv) {
+    for (int t = 0; t < 12; ++t) {
+      const Index m = irand(1, 40), n = irand(1, 40);
+      const Matrix A = random_matrix(m, n, irand(1, 5), t % 2 ? 1.0 : 0.0);
+      lusol::Options o;
+      o.pivoting = static_cast<lusol::Pivoting>(piv);
+      lusol::Factorization f(o);
+      (void)f.factorize(A.csc());
+      const std::string tag = " piv=" + std::to_string(piv) + " " + std::to_string(m) + "x" +
+                              std::to_string(n);
+      const Index r = f.rank();
+      check(f.l_initial_size() == f.l_size() && f.l_size() == f.statistics().l_nonzeros,
+            "l sizes after a factorization" + tag);
+      // Applying the L entries in order is solve_l.
+      auto v = random_vector(m), e = v;
+      for (Index t2 = 0; t2 < f.l_size(); ++t2) {
+        const lusol::LEntry le = f.l_entry(t2);
+        v[le.row] += le.value * v[le.pivot_row];
+      }
+      f.solve_l(e);
+      bool eq = true;
+      for (Index i = 0; i < m; ++i) eq = eq && v[i] == e[i];
+      check(eq, "applying l_entry in order equals solve_l" + tag);
+      // u_row: U w from the rows equals multiply_u; diagonal first, at q[k].
+      const auto w = random_vector(n);
+      std::vector<double> uw(m, 0.0), um(m);
+      bool rows_ok = true;
+      Index stored = 0;
+      std::vector<double> colmax(n, 0.0);
+      for (Index k = 0; k < r; ++k) {
+        const lusol::URow u = f.u_row(k);
+        rows_ok = rows_ok && u.row == f.row_order()[k] && u.column == f.column_order()[k] &&
+                  same_bits(u.diagonal, f.pivot(k)) && u.columns.size() == u.values.size();
+        double sum = u.diagonal * w[u.column];
+        colmax[u.column] = std::max(colmax[u.column], std::abs(u.diagonal));
+        for (std::size_t t2 = 0; t2 < u.columns.size(); ++t2) {
+          sum += u.values[t2] * w[u.columns[t2]];
+          colmax[u.columns[t2]] = std::max(colmax[u.columns[t2]], std::abs(u.values[t2]));
+        }
+        uw[u.row] = sum;
+        stored += 1 + static_cast<Index>(u.columns.size());
+      }
+      f.multiply_u(w, um);
+      for (Index i = 0; i < m; ++i)
+        rows_ok = rows_ok && std::abs(uw[i] - um[i]) <= 1e-13 * (1 + std::abs(um[i]));
+      check(rows_ok, "u_row: rows, diagonal first at q[k], U w" + tag);
+      check(stored == f.statistics().u_nonzeros, "u_nonzeros counts the stored entries" + tag);
+      // singularities: positions beyond the rank and flagged diagonals.
+      const auto sing = f.singularities();
+      const auto st = f.statistics();
+      Index beyond = 0, inside = 0;
+      bool sing_ok = true;
+      for (const auto& x : sing) {
+        sing_ok = sing_ok && x.column == (x.position < n ? f.column_order()[x.position] : -1) &&
+                  x.row == (x.position < m ? f.row_order()[x.position] : -1);
+        if (x.position >= r) {
+          ++beyond;
+          sing_ok = sing_ok && x.diagonal == 0.0;
+        } else {
+          ++inside;
+          sing_ok = sing_ok && same_bits(x.diagonal, std::abs(f.pivot(x.position)));
+        }
+      }
+      check(sing_ok && beyond == std::max(m, n) - r, "singularities: positions" + tag);
+      check(st.flagged_columns == inside + (n - r), "singularities match nsing" + tag);
+      check(f.factorize(A.csc()) == (beyond + inside == std::max(m, n) - std::min(m, n)
+                                         ? lusol::FactorStatus::kOk
+                                         : lusol::FactorStatus::kSingular),
+            "status agrees with singularities" + tag);
+      // column_u_max is max |U(:, j)| (slack columns: 1 by lu1slk).
+      bool cm = true;
+      for (Index k = st.slacks; k < r; ++k) {
+        const Index j = f.column_order()[k];
+        cm = cm && same_bits(f.column_u_max(j), colmax[j]);
+      }
+      check(cm, "column_u_max = max |U(:, j)|" + tag);
+    }
+  }
+  lusol::Factorization f;
+  check_throws<std::logic_error>([&] { (void)f.u_row(0); }, "u_row without factors throws");
+  check_throws<std::logic_error>([&] { (void)f.singularities(); },
+                                 "singularities without a factorization throws");
+  const Matrix A = random_matrix(5, 5, 2, 1.0);
+  (void)f.factorize(A.csc());
+  check_throws<std::invalid_argument>([&] { (void)f.u_row(5); }, "u_row out of range");
+  check_throws<std::invalid_argument>([&] { (void)f.l_entry(-1); }, "l_entry out of range");
+  check_throws<std::invalid_argument>([&] { (void)f.column_u_max(5); },
+                                      "column_u_max out of range");
+}
+
+// LUSOL's slack repair (R13). B = [A, I](:, basis) square; repeat: factorize,
+// replace column `column` by the slack of `row` for every singularity.
+struct RepairStats {
+  int cases = 0, beyond_only = 0, beyond_only_one_round = 0, inside = 0, inside_more_rounds = 0;
+  int max_rounds = 0, failures = 0;
+};
+
+void repair_case(const Matrix& A, std::vector<Index> basis, lusol::Pivoting piv, RepairStats& rs) {
+  lusol::Options o;
+  o.pivoting = piv;
+  lusol::Factorization f(o);
+  const Index m = A.m;
+  auto st = f.factorize(A.csc(), lusol::ColumnSelection<Index>{basis});
+  if (st == lusol::FactorStatus::kOk) return;
+  ++rs.cases;
+  // Columns that are not distinct slacks: structural ones and repeated slacks.
+  Index structural = 0;
+  {
+    std::vector<char> seen(static_cast<std::size_t>(m), 0);
+    for (Index c : basis) {
+      if (c < A.n || seen[c - A.n]) ++structural;
+      if (c >= A.n) seen[c - A.n] = 1;
+    }
+  }
+  bool inside = false;
+  for (const auto& s : f.singularities()) inside = inside || s.position < f.rank();
+  int rounds = 0;
+  while (st == lusol::FactorStatus::kSingular && rounds <= structural) {
+    // Slacks are pivoted first and never flagged.
+    for (const auto& s : f.singularities()) {
+      check(basis[s.column] < A.n || s.position >= f.statistics().slacks,
+            "repair: a slack is never flagged");
+      basis[s.column] = A.n + s.row;
+    }
+    ++rounds;
+    st = f.factorize(A.csc(), lusol::ColumnSelection<Index>{basis});
+  }
+  rs.max_rounds = std::max(rs.max_rounds, rounds);
+  if (st != lusol::FactorStatus::kOk || rounds > structural) {
+    ++rs.failures;
+    if (rs.failures <= 3) {
+      std::printf("repair failure: m %ld n %ld piv %d rounds %d structural %ld status %d rank %ld\n",
+                  (long)A.m, (long)A.n, (int)piv, rounds, (long)structural, (int)st, (long)f.rank());
+      for (const auto& s : f.singularities())
+        std::printf("  k %ld col %ld row %ld diag %g basis %ld\n", (long)s.position, (long)s.column,
+                    (long)s.row, s.diagonal, (long)basis[s.column]);
+    }
+  }
+  if (inside) {
+    ++rs.inside;
+    if (rounds > 1) ++rs.inside_more_rounds;
+  } else {
+    ++rs.beyond_only;
+    if (rounds == 1) ++rs.beyond_only_one_round;
+  }
+  (void)m;
+}
+
+void test_slack_repair() {
+  RepairStats rs;
+  // (1) Random sparse bases with duplicated and dependent columns.
+  for (int piv = 0; piv < 3; ++piv) {
+    for (int t = 0; t < 150; ++t) {
+      const Index m = irand(4, 40), n = irand(m, 3 * m);
+      Matrix A = random_matrix(m, n, irand(1, 4), 0.0);
+      // A few columns that are combinations of earlier ones.
+      for (int d = 0; d < 3; ++d) {
+        const Index j = irand(2, n - 1), j1 = irand(0, j - 1), j2 = irand(0, j - 1);
+        std::vector<double> col(m, 0.0);
+        for (std::size_t l = 0; l < A.tv.size(); ++l)
+          if (A.tj[l] == j1 || A.tj[l] == j2) col[A.ti[l]] += A.tv[l];
+        Matrix B;
+        B.m = m;
+        B.n = n;
+        for (std::size_t l = 0; l < A.tv.size(); ++l)
+          if (A.tj[l] != j) B.add(A.ti[l], A.tj[l], A.tv[l]);
+        for (Index i = 0; i < m; ++i)
+          if (col[i] != 0.0) B.add(i, j, col[i]);
+        B.finish();
+        A = B;
+      }
+      std::vector<Index> basis(m);
+      for (Index k = 0; k < m; ++k) basis[k] = irand(0, n + m - 1);
+      repair_case(A, basis, static_cast<lusol::Pivoting>(piv), rs);
+    }
+  }
+  // (2) Dense 3 x 3 integer matrices with entries in {-1, 0, 1, 2}, exactly
+  // singular: the dense phase keeps a zero or tiny pivot within the rank.
+  const double vals[4] = {-1, 0, 1, 2};
+  for (int code = 0; code < 4 * 4 * 4 * 4 * 4 * 4 * 4 * 4 * 4; code += 7) {
+    Matrix A;
+    A.m = A.n = 3;
+    double D[9];
+    int c = code;
+    for (double& x : D) {
+      x = vals[c % 4];
+      c /= 4;
+    }
+    const double det = D[0] * (D[4] * D[8] - D[7] * D[5]) - D[3] * (D[1] * D[8] - D[7] * D[2]) +
+                       D[6] * (D[1] * D[5] - D[4] * D[2]);
+    if (det != 0.0) continue;
+    for (Index j = 0; j < 3; ++j)
+      for (Index i = 0; i < 3; ++i)
+        if (D[i + 3 * j] != 0.0) A.add(i, j, D[i + 3 * j]);
+    if (A.tv.empty()) continue;
+    A.finish();
+    for (int piv = 0; piv < 3; ++piv)
+      repair_case(A, {0, 1, 2}, static_cast<lusol::Pivoting>(piv), rs);
+  }
+  std::printf(
+      "slack repair: %d singular bases; %d with entries beyond the rank only (%d repaired in one "
+      "round); %d with a flagged diagonal within the rank (%d needed more than one round); "
+      "at most %d rounds\n",
+      rs.cases, rs.beyond_only, rs.beyond_only_one_round, rs.inside, rs.inside_more_rounds,
+      rs.max_rounds);
+  check(rs.failures == 0, "slack repair ends with kOk within the structural column count");
+  check(rs.beyond_only > 50 && rs.beyond_only_one_round == rs.beyond_only,
+        "entries beyond the rank only: one round repairs");
+  check(rs.inside > 10, "cases with a flagged diagonal within the rank exist");
+  // (3) A flagged diagonal within the rank that one round does not repair:
+  // column 0 is tiny (pivoted first by TPP, diagonal flagged at position 0),
+  // and rows 1..3 of columns 1..3 are dependent (row 3 = row 1 + row 2), so
+  // replacing column 0 by the slack of its pivot row 0 gives a singular B.
+  {
+    const double D[4][4] = {
+        {1.7192274887654136e-12, 1.1848781644470021, -1.3492146808067595, 0.72907542699189432},
+        {1.1733205910343081e-12, -0.66556355836384296, 0.96161656219150915, 1.721528015315954},
+        {1.0434957592031759e-12, -1.4003775278565207, 1.9011327969913026, 1.7990386594880892},
+        {0, -2.0659410862203638, 2.8627493591828115, 3.5205666748040434}};
+    Matrix A;
+    A.m = A.n = 4;
+    for (Index j = 0; j < 4; ++j)
+      for (Index i = 0; i < 4; ++i)
+        if (D[i][j] != 0.0) A.add(i, j, D[i][j]);
+    A.finish();
+    std::vector<Index> basis{0, 1, 2, 3};
+    lusol::Factorization f;
+    auto st = f.factorize(A.csc(), lusol::ColumnSelection<Index>{basis});
+    auto sing = f.singularities();
+    check(st == lusol::FactorStatus::kSingular && sing.size() == 1 && sing[0].position == 0 &&
+              f.rank() == 4,
+          "repair example: flagged diagonal at position 0 within the rank");
+    for (const auto& x : sing) basis[x.column] = A.n + x.row;
+    st = f.factorize(A.csc(), lusol::ColumnSelection<Index>{basis});
+    check(st == lusol::FactorStatus::kSingular && f.rank() == 3,
+          "repair example: one round leaves B singular");
+    for (const auto& x : f.singularities()) basis[x.column] = A.n + x.row;
+    check(f.factorize(A.csc(), lusol::ColumnSelection<Index>{basis}) == lusol::FactorStatus::kOk,
+          "repair example: the second round repairs");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -924,6 +1171,8 @@ int main(int argc, char** argv) {
   test_solve_accuracy_and_tolerance();
   test_solve_misuse_and_state();
   test_concurrent_solves();
+  test_views();
+  test_slack_repair();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
