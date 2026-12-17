@@ -102,7 +102,10 @@ adds three settings of its own:
 * `RefactorizationPolicy`: when `refactorization_advice()` says a
   refactorization is due: after 100 updates, when `L` and `U` have grown to
   3 times their entries after the factorization, or after an update was
-  unstable or changed the rank. The object only advises.
+  unstable or changed the rank. The object only advises. The advice does not
+  say anything about the accuracy of the solutions: the object does not keep
+  `A`, so a caller who needs that should check the residual `b - A x` from
+  time to time and refactorize if it is too large.
 * `solve_zero_tolerance` = 0 (see [Other differences](#other-differences)).
 
 ## What is ported
