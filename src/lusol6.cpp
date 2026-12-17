@@ -232,6 +232,7 @@ void lu6U(Index& inform, Index m, Index n, double* __restrict v, double* __restr
     l3 = l1 + lenr[i] - 1;
 
     // ***** This loop could be coded specially.
+    LUSOL_SHORT_LOOP
     for (l = l2; l <= l3; ++l) {
       j = indr[l];
       t = t - a[l] * w[j];

@@ -79,6 +79,20 @@ bool all_finite(std::span<const double> v) noexcept {
   return true;
 }
 
+// Copies src to dst (src.size() entries) and tells whether all of them are finite,
+// in one pass without an early exit, so the compiler can vectorize it. dst holds
+// scratch (a workspace of the object) that the caller overwrites anyway, so what
+// it holds after a false result does not matter.
+bool copy_if_finite(std::span<const double> src, double* dst) noexcept {
+  unsigned bad = 0;
+  for (std::size_t i = 0; i < src.size(); ++i) {
+    const double x = src[i];
+    dst[i] = x;
+    bad |= static_cast<unsigned>(!std::isfinite(x));
+  }
+  return bad == 0;
+}
+
 // x * factor rounded up, saturated.
 std::int64_t scaled(std::int64_t x, double factor) {
   const double y = std::ceil(static_cast<double>(x) * factor);
@@ -896,8 +910,7 @@ UpdateResult Factorization::replace_column(Index j, std::span<const double> col)
   if (j < 0 || j >= s.n) bad("replace_column: column out of range");
   check_size(col.size(), s.m, "replace_column: column");
   s.reject_own(col.data(), col.size_bytes(), "replace_column: column");
-  if (!all_finite(col)) return non_finite();
-  std::copy(col.begin(), col.end(), s.ws1.begin());
+  if (!copy_if_finite(col, s.ws1.data())) return non_finite();
   return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
     detail::lu8rpc_t<true>(1, 1, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
                            diag, vnorm, &g);
@@ -909,8 +922,7 @@ UpdateResult Factorization::replace_column(Index j, const LSolvedColumn& spike) 
   s.require_factors();
   if (j < 0 || j >= s.n) bad("replace_column: column out of range");
   check_spike(spike, s.stamp, s.m, "replace_column");
-  if (!all_finite(spike.values())) return non_finite();
-  std::copy(spike.values().begin(), spike.values().end(), s.ws1.begin());
+  if (!copy_if_finite(spike.values(), s.ws1.data())) return non_finite();
   return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
     detail::lu8rpc_t<true>(1, 2, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
                            diag, vnorm, &g);
@@ -994,8 +1006,7 @@ UpdateResult Factorization::replace_row(Index i, std::span<const double> row) {
   if (i < 0 || i >= s.m) bad("replace_row: row out of range");
   check_size(row.size(), s.n, "replace_row: row");
   s.reject_own(row.data(), row.size_bytes(), "replace_row: row");
-  if (!all_finite(row)) return non_finite();
-  std::copy(row.begin(), row.end(), s.ws3.begin());
+  if (!copy_if_finite(row, s.ws3.data())) return non_finite();
   return s.update([&](detail::Growth& g, Index& inform, double&, double&) {
     // mode1 = 1: the old row is computed from the factors (into ws1).
     detail::lu8rpr_t<true>(1, 1, s.m, s.n, i, s.ws2.data(), s.ws1.data(), s.ws3.data(),

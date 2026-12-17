@@ -31,6 +31,20 @@ namespace lusol::detail {
 inline constexpr double kZero = 0.0;
 inline constexpr double kOne = 1.0;
 
+// Placed before a loop over one row of U (typically one to a few entries):
+// keeps Clang from unrolling it. The library is built with -ffp-contract=off,
+// and then Clang unrolls such a loop four-fold with a remainder prologue,
+// which for these trip counts costs about a quarter more instructions in lu6U
+// than the rolled loop that GCC and gfortran produce. The order of the
+// floating-point operations is the same either way. Only lu6U has it: the
+// same pragma on the loops of lu6L, lu6Lt and lu6Ut made the solves slower
+// on other matrices (measured).
+#if defined(__clang__)
+#define LUSOL_SHORT_LOOP _Pragma("clang loop unroll(disable)")
+#else
+#define LUSOL_SHORT_LOOP
+#endif
+
 // Storage growth inside the update routines (used by lusol::Factorization).
 // LUSOL's update routines return inform 7 when, after a compression, fewer
 // than `need` free entries remain before the L file. With a Growth, they call

@@ -40,8 +40,12 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
   klast = -1;
 
   for (k = 0; k < nrank; ++k) {
+    // Skip the negligible entries of v: usually nearly all of them. This scan
+    // is a loop of its own so that its few values stay in registers (GCC
+    // spilled them around the rest of the body, which has calls).
+    while (k < nrank && abs(v[p[k]]) <= small) ++k;
+    if (k == nrank) break;
     i = p[k];
-    if (abs(v[i]) <= small) continue;
     klast = k;
     vnorm = vnorm + abs(v[i]);
     leni = lenr[i];
