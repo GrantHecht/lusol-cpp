@@ -23,11 +23,12 @@ using std::min;
 // klast is the last position k such that v[p[k]] was nonzero (-1 if
 // there is none); vnorm
 // is the sum of |v[i]| over those entries.
+template <bool kGrow>
 void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indr,
             const Index* __restrict p, Index* __restrict lenr, Index* __restrict locr,
-            Index& inform, Index& klast, double& vnorm) {
+            Index& inform, Index& klast, double& vnorm, Growth* g) {
   (void)n;
 
   Index i = 0, ilast = 0, j = 0, k = 0, leni = 0, l = 0, lr1 = 0, lr2 = 0, minfre = 0;
@@ -49,9 +50,20 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
     minfre = leni + 1;
     nfree = lena - lenL - (lrow + 1);
     if (nfree < minfre) {
+      Index* indc = nullptr;  // lu7add does not use indc
+      if constexpr (kGrow) indc = g->indc;
+      Index delta = 0;
+      if (!grow_before_compression<kGrow>(g, kGrowLu7add, lena - lenL, minfre, m, lenr, a, indc,
+                                           indr, lena, delta))
+        goto L970;
       lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
       nfree = lena - lenL - (lrow + 1);
-      if (nfree < minfre) goto L970;
+      if (nfree < minfre) {
+        if (!grow_storage<kGrow>(g, kGrowLu7add, lena - lenL, minfre - nfree, a, indc, indr,
+                                 lena))
+          goto L970;
+        nfree = lena - lenL - (lrow + 1);
+      }
     }
 
     // Move row i to the end of the row file,
@@ -124,12 +136,13 @@ void lu7cyc(Index kfirst, Index klast, Index* __restrict p) {
 //            so nrank + 1 must be the new rank (the new pivot is at
 //            position nrank).
 // inform = 7 if there is insufficient storage.
+template <bool kGrow>
 void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform, double& diag) {
+            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
+            double& diag, Growth* g) {
   (void)n;
   (void)lenU;
   (void)q;
@@ -147,9 +160,18 @@ void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena
   minfre = m - nrank;
   nfree = lena - lenL - (lrow + 1);
   if (nfree < minfre) {
+    Index delta = 0;
+    if (!grow_before_compression<kGrow>(g, kGrowLu7elm, lena - lenL, minfre, m, lenr, a, indc,
+                                         indr, lena, delta))
+      goto L970;
     lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     nfree = lena - lenL - (lrow + 1);
-    if (nfree < minfre) goto L970;
+    if (nfree < minfre) {
+      if (!grow_storage<kGrow>(g, kGrowLu7elm, lena - lenL, minfre - nfree, a, indc, indr,
+                               lena))
+        goto L970;
+      nfree = lena - lenL - (lrow + 1);
+    }
   }
 
   // Pack the subdiagonals of v into L, and find the largest.
@@ -246,13 +268,12 @@ L970:
 //        = 7  if there is not enough storage to finish the update.
 //
 // On a successful exit (inform <= 1),  locc[*]  will be -1 (unmarked).
-void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena,
-            Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
-            Index& lrow, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform, double& diag) {
-
+template <bool kGrow>
+void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, Index& lenL, Index& lenU, Index& lrow, double* __restrict a,
+            Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
+            const Index* __restrict q, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform, double& diag, Growth* g) {
   bool swappd = false;
   Index ilast = 0, iv = 0, iw = 0, j = 0, jfirst = 0, jlast = 0, jv = 0, k = 0, kbegin = 0;
   Index kstart = 0, kstop = 0, l = 0, ldiag = 0, lenv = 0, lenw = 0, lfirst = 0;
@@ -281,11 +302,20 @@ L100:
   minfre = n + 1;
   nfree = lena - lenL - (lrow + 1);
   if (nfree < minfre) {
+    Index delta = 0;
+    if (!grow_before_compression<kGrow>(g, kGrowLu7for, lena - lenL, minfre, m, lenr, a, indc,
+                                         indr, lena, delta))
+      goto L970;
     lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
     lw1 = locr[iw];
     lw2 = lw1 + lenw - 1;
     nfree = lena - lenL - (lrow + 1);
-    if (nfree < minfre) goto L970;
+    if (nfree < minfre) {
+      if (!grow_storage<kGrow>(g, kGrowLu7for, lena - lenL, minfre - nfree, a, indc, indr,
+                               lena))
+        goto L970;
+      nfree = lena - lenL - (lrow + 1);
+    }
   }
 
   // Set markers on row  iw.
@@ -692,5 +722,25 @@ L800:
     if (indr[lrow] == -1) lrow = lrow - 1;
   }
 }
+
+#define LUSOL_INSTANTIATE(G)                                                                  \
+  template void lu7add<G>(Index, Index, Index, double* __restrict, Index, Index* __restrict,   \
+                          double* __restrict, Index&, Index&, Index&, Index,                  \
+                          double* __restrict, Index* __restrict, const Index* __restrict,      \
+                          Index* __restrict, Index* __restrict, Index&, Index&, double&,       \
+                          Growth*);                                                            \
+  template void lu7elm<G>(Index, Index, Index, const double* __restrict, Index,               \
+                          Index* __restrict, double* __restrict, Index&, Index, Index&, Index, \
+                          double* __restrict, Index* __restrict, Index* __restrict,            \
+                          Index* __restrict, const Index* __restrict, Index* __restrict,       \
+                          Index* __restrict, Index* __restrict, Index&, double&, Growth*);     \
+  template void lu7for<G>(Index, Index, Index, Index, Index, Index* __restrict,               \
+                          double* __restrict, Index&, Index&, Index&, double* __restrict,      \
+                          Index* __restrict, Index* __restrict, Index* __restrict,             \
+                          const Index* __restrict, Index* __restrict, Index* __restrict,       \
+                          Index* __restrict, Index&, double&, Growth*);
+LUSOL_INSTANTIATE(false)
+LUSOL_INSTANTIATE(true)
+#undef LUSOL_INSTANTIATE
 
 }  // namespace lusol::detail

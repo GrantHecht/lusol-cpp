@@ -9,7 +9,7 @@
 #include <limits>
 #include <vector>
 
-#include "lusol/lusol.hpp"
+#include "lusol/routines.hpp"
 
 int main() {
   using lusol::Index;
@@ -47,7 +47,7 @@ int main() {
   parmlu[7] = 0.5;                 // dens2
 
   Index inform = 0;
-  lusol::lu1fac(m, n, nelem, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
+  lusol::raw::lu1fac(m, n, nelem, lena, luparm.data(), parmlu.data(), a.data(), indc.data(),
                 indr.data(), p.data(), q.data(), lenc.data(), lenr.data(), locc.data(),
                 locr.data(), iploc.data(), iqloc.data(), ipinv.data(), iqinv.data(), w.data(),
                 inform);
@@ -66,7 +66,7 @@ int main() {
 
   // Solve A x = b (mode 5: v holds b on entry, x is returned in w).
   std::vector<double> v = {5, 7, 4}, x(n);
-  lusol::lu6sol(5, m, n, v.data(), x.data(), lena, luparm.data(), parmlu.data(), a.data(),
+  lusol::raw::lu6sol(5, m, n, v.data(), x.data(), lena, luparm.data(), parmlu.data(), a.data(),
                 indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
                 locc.data(), locr.data(), inform);
   std::printf("x = %g %g %g\n", x[0], x[1], x[2]);
@@ -76,13 +76,13 @@ int main() {
   std::vector<double> anew = {1, 1, 1}, unused(n);
   double diag = 0, vnorm = 0;
   for (int i = 0; i < 3; ++i) A[i][1] = 1;
-  lusol::lu8rpc(1, 1, m, n, 1, anew.data(), unused.data(), lena, luparm.data(), parmlu.data(),
+  lusol::raw::lu8rpc(1, 1, m, n, 1, anew.data(), unused.data(), lena, luparm.data(), parmlu.data(),
                 a.data(), indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
                 locc.data(), locr.data(), inform, diag, vnorm);
   std::printf("lu8rpc inform = %ld\n", static_cast<long>(inform));
   ok = ok && inform == 0;
   v = {5, 7, 4};
-  lusol::lu6sol(5, m, n, v.data(), x.data(), lena, luparm.data(), parmlu.data(), a.data(),
+  lusol::raw::lu6sol(5, m, n, v.data(), x.data(), lena, luparm.data(), parmlu.data(), a.data(),
                 indc.data(), indr.data(), p.data(), q.data(), lenc.data(), lenr.data(),
                 locc.data(), locr.data(), inform);
   std::printf("x = %g %g %g\n", x[0], x[1], x[2]);

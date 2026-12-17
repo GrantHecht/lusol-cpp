@@ -20,10 +20,16 @@ jobs:
           - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++, flags: "" }
           - { name: linux-asan-ubsan, os: ubuntu-latest, cc: clang, cxx: clang++,
               flags: "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" }
+          - { name: linux-tsan, os: ubuntu-latest, cc: clang, cxx: clang++,
+              flags: "-fsanitize=thread -g" }
           - { name: macos, os: macos-latest, cc: clang, cxx: clang++, flags: "" }
           - { name: windows-msvc, os: windows-latest, cc: cl, cxx: cl, flags: "" }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Allow ThreadSanitizer's memory layout
+        if: matrix.name == 'linux-tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Configure
         shell: bash
@@ -42,14 +48,16 @@ jobs:
       - name: Example
         shell: bash
         run: |
-          if [ -f build/examples/Release/lusol_example.exe ]; then
-            build/examples/Release/lusol_example.exe
-          else
-            build/examples/lusol_example
-          fi
+          for e in lusol_example lusol_factorization_example; do
+            if [ -f build/examples/Release/$e.exe ]; then
+              build/examples/Release/$e.exe
+            else
+              build/examples/$e
+            fi
+          done
 
       - name: Install and consume with find_package
-        if: matrix.name != 'linux-asan-ubsan'
+        if: matrix.name != 'linux-asan-ubsan' && matrix.name != 'linux-tsan'
         shell: bash
         run: |
           cmake --install build --config Release

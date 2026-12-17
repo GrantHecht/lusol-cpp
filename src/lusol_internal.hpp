@@ -22,7 +22,7 @@
 #ifndef LUSOL_INTERNAL_HPP
 #define LUSOL_INTERNAL_HPP
 
-#include "lusol/lusol.hpp"
+#include "lusol/routines.hpp"
 
 #include <cmath>
 
@@ -30,6 +30,100 @@ namespace lusol::detail {
 
 inline constexpr double kZero = 0.0;
 inline constexpr double kOne = 1.0;
+
+// Storage growth inside the update routines (used by lusol::Factorization).
+// LUSOL's update routines return inform 7 when, after a compression, fewer
+// than `need` free entries remain before the L file. With a Growth, they call
+// grow() there instead: it must enlarge the storage so that entries [0, tail)
+// keep their positions and entries [tail, lena) move to the end of the new
+// storage (the L file and, in lu7bak and lu8mod, the entries packed in front
+// of it), store the new arrays and length in the Growth, and return true; or
+// return false (the routine then returns inform 7). The routines keep a, indc,
+// indr and lena of the Growth current, and reload theirs after every call
+// that may grow. The raw routines use the instantiation kGrow = false, whose
+// growth branches are compiled out.
+enum GrowthSite : int {
+  kGrowLu7add = 1,     // lu7add: room for a row of U moved to the end of the row file
+  kGrowLu7elm = 2,     // lu7elm: room for the new column of L
+  kGrowLu7for = 3,     // lu7for: room for row iw moved to the end, filled in completely
+  kGrowLu7bak = 4,     // lu7bak: room for row v moved to the end
+  kGrowLu8adr = 5,     // lu8adr: room for the new row
+  kGrowLu8modW = 6,    // lu8mod: room to pack w in front of L
+  kGrowLu8modRow = 7,  // lu8mod: room before adding w to a row above kfirst
+  kGrowLu8modIw = 8,   // lu8mod: room before adding w to row iw
+};
+inline constexpr int kGrowthSites = 8;
+
+struct Growth {
+  double* a = nullptr;
+  Index* indc = nullptr;
+  Index* indr = nullptr;
+  Index lena = 0;
+  void* owner = nullptr;
+  bool (*grow)(Growth& g, Index tail, Index need, int site) = nullptr;
+};
+
+// Calls g->grow with the caller's current arrays (so the compiler sees them
+// passed to the call) and reloads them. Always false when !kGrow.
+template <bool kGrow, class PA, class PC, class PR>
+inline bool grow_storage(Growth* g, int site, Index tail, Index need, PA& a, PC& indc, PR& indr,
+                         Index& lena) {
+  if constexpr (!kGrow) {
+    (void)g, (void)site, (void)tail, (void)need, (void)a, (void)indc, (void)indr, (void)lena;
+    return false;
+  } else {
+    g->a = a;
+    g->indc = indc;
+    g->indr = indr;
+    g->lena = lena;
+    if (!g->grow(*g, tail, need, site)) return false;
+    a = g->a;
+    indc = g->indc;
+    indr = g->indr;
+    lena = g->lena;
+    return true;
+  }
+}
+
+// lu1rec gives every empty row a free slot, so a compression can make the
+// row file longer: up to (nonzeros in rows) + (empty rows) entries. When that
+// passes `tail`, the compression would overwrite what lies there (the L file,
+// or w packed in front of it), and without growth the routine then returns
+// inform 7. With growth, the storage grows first, by enough for the compressed
+// file and minfre free entries; `delta` returns how far [tail, lena) moved.
+template <bool kGrow, class PA, class PC, class PR>
+inline bool grow_before_compression(Growth* g, int site, Index tail, Index minfre, Index m,
+                                    const Index* __restrict lenr, PA& a, PC& indc, PR& indr,
+                                    Index& lena, Index& delta) {
+  delta = 0;
+  if constexpr (!kGrow) {
+    (void)g, (void)site, (void)tail, (void)minfre, (void)m, (void)lenr, (void)a, (void)indc,
+        (void)indr, (void)lena;
+    return true;
+  } else {
+    Index len = 0;
+    for (Index i = 0; i < m; ++i) len += lenr[i] > 0 ? lenr[i] : (lenr[i] == 0 ? 1 : 0);
+    const Index over = len - tail;
+    if (over <= 0) return true;
+    const Index old_lena = lena;
+    if (!grow_storage<kGrow>(g, site, tail, over + minfre, a, indc, indr, lena)) return false;
+    delta = lena - old_lena;
+    return true;
+  }
+}
+
+// Reloads the caller's arrays after a call that may have grown them.
+template <bool kGrow, class PA, class PC, class PR>
+inline void reload_storage(const Growth* g, PA& a, PC& indc, PR& indr, Index& lena) {
+  if constexpr (kGrow) {
+    a = g->a;
+    indc = g->indc;
+    indr = g->indr;
+    lena = g->lena;
+  } else {
+    (void)g, (void)a, (void)indc, (void)indr, (void)lena;
+  }
+}
 
 // Declarations of the internal routines (definitions in lusol1/6/7/7b.cpp).
 
@@ -205,27 +299,29 @@ void lu6chk(Index mode, Index m, Index n, Index nslack, double* __restrict w, In
             const Index* __restrict lenr, const Index* __restrict locc,
             const Index* __restrict locr, Index& inform);
 
+template <bool kGrow>
 void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indr,
             const Index* __restrict p, Index* __restrict lenr, Index* __restrict locr,
-            Index& inform, Index& klast, double& vnorm);
+            Index& inform, Index& klast, double& vnorm, Growth* g);
 
 void lu7cyc(Index kfirst, Index klast, Index* __restrict p);
 
+template <bool kGrow>
 void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform, double& diag);
+            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
+            double& diag, Growth* g);
 
-void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena,
-            Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
-            Index& lrow, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform, double& diag);
+template <bool kGrow>
+void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena, Index* __restrict luparm,
+            double* __restrict parmlu, Index& lenL, Index& lenU, Index& lrow, double* __restrict a,
+            Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
+            const Index* __restrict q, Index* __restrict lenr, Index* __restrict locc,
+            Index* __restrict locr, Index& inform, double& diag, Growth* g);
 
 void lu7rnk(Index m, Index n, Index jsing, Index lena, double* __restrict parmlu,
             Index& lenL, Index& lenU, Index& lrow, Index& nrank, double* __restrict a,
@@ -246,12 +342,12 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
             Index* __restrict indr, Index* __restrict lenr, const Index* __restrict locc,
             Index* __restrict locr);
 
-void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c,
-            Index lena, Index* __restrict luparm, double* __restrict parmlu, Index& lenL,
-            Index& lenU, Index& lrow, double* __restrict a, Index* __restrict indc,
-            Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
-            Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr,
-            Index& inform);
+template <bool kGrow>
+void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c, Index lena,
+            Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
+            Index& lrow, double* __restrict a, Index* __restrict indc, Index* __restrict indr,
+            Index* __restrict p, const Index* __restrict q, Index* __restrict lenr,
+            Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g);
 
 // Boundary validation (lusol_check.cpp). Each throws std::invalid_argument.
 void check_lu1fac_args(Index m, Index n, Index nelem, Index lena, const Index* luparm,
@@ -274,6 +370,53 @@ void check_update_args(const char* routine, Index m, Index n, Index lena, const 
 void check_mode(const char* routine, const char* name, Index value, Index lo, Index hi);
 // Throws if required and ptr is null.
 void check_vector(const char* routine, const char* name, const void* ptr, bool required);
+
+// The update routines of lusol::raw as templates (see Growth).
+template <bool kGrow>
+void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
+              double* __restrict w, Index lena, Index* __restrict luparm, double* __restrict parmlu,
+              double* __restrict a, Index* __restrict indc, Index* __restrict indr,
+              Index* __restrict p, Index* __restrict q, Index* __restrict lenc,
+              Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
+              double& diag, double& vnorm, Growth* g);
+template <bool kGrow>
+void lu8adc_t(Index mode, Index m, Index n, double* __restrict v_, double* __restrict w, Index lena,
+              Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+              Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
+              Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
+              Index* __restrict locc, Index* __restrict locr, Index& inform, double& diag,
+              double& vnorm, Growth* g);
+template <bool kGrow>
+void lu8adr_t(Index m, Index n, double* __restrict w, Index lena, Index* __restrict luparm,
+              double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+              Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+              Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+              Index* __restrict locr, Index& inform, double& diag, Growth* g);
+template <bool kGrow>
+void lu8dlc_t(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm,
+              double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+              Index* __restrict indr, Index* __restrict ip, Index* __restrict iq,
+              Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+              Index* __restrict locr, Index& inform, Growth* g);
+template <bool kGrow>
+void lu8dlr_t(Index mode, Index m, Index n, Index idel, double* __restrict v, double* __restrict w_,
+              Index lena, Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+              Index* __restrict indc, Index* __restrict indr, Index* __restrict ip,
+              Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
+              Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g);
+template <bool kGrow>
+void lu8mod_t(Index mode, Index m, Index n, double beta, double* __restrict v, double* __restrict w,
+              Index lena, Index* __restrict luparm, double* __restrict parmlu, double* __restrict a,
+              Index* __restrict indc, Index* __restrict indr, Index* __restrict ip,
+              Index* __restrict iq, Index* __restrict lenc, Index* __restrict lenr,
+              Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g);
+template <bool kGrow>
+void lu8rpr_t(Index mode1, Index mode2, Index m, Index n, Index irep, double* __restrict v,
+              double* __restrict w, double* __restrict wnew, Index lena, Index* __restrict luparm,
+              double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
+              Index* __restrict indr, Index* __restrict p, Index* __restrict q,
+              Index* __restrict lenc, Index* __restrict lenr, Index* __restrict locc,
+              Index* __restrict locr, Index& inform, Growth* g);
 
 }  // namespace lusol::detail
 

@@ -2,275 +2,521 @@
 // Copyright (c) 2016 Systems Optimization Laboratory (LUSOL)
 // Copyright (c) 2026 Grant Hecht (C++ port)
 //
-// lusol-cpp: an independent C++ port of LUSOL, the sparse LU factorization
-// package of the Systems Optimization Laboratory, Stanford University.
+// lusol-cpp: the C++ interface, class lusol::Factorization.
 //
-// This header declares the routine-level interface. Each function mirrors
-// the LUSOL routine of the same name (as exported by LUSOL's C interface,
-// clusol): same arguments, same storage layout, same return codes.
-//
-// Conventions of the routine-level interface
-// ------------------------------------------
-//  * Every array argument is a pointer to the FIRST element of the
-//    corresponding LUSOL array, and every index is 0-based: rows are
-//    0..m-1, columns 0..n-1, positions in a/indc/indr 0..lena-1. This
-//    holds for the contents of indc, indr, p, q, locc, locr, iploc, iqloc,
-//    ipinv, iqinv, for the index arguments jrep, jdel, idel, irep, and for
-//    the three index entries of luparm (table below). Where LUSOL uses 0
-//    for "none" (no column, an unmarked column, a free slot, an empty row
-//    file), the port uses -1. Counts (lengths, rank, numbers of entries)
-//    are as in LUSOL; so the last pivot is at position nrank-1.
-//  * luparm and parmlu have 30 entries each. Entry k of the C++ array is
-//    LUSOL's entry k+1: luparm[5] is LUSOL's luparm(6). Comments here use
-//    the C++ subscripts. luparm entries by kind:
-//
-//      C++         LUSOL        name     kind
-//      luparm[0]   luparm(1)    nout     ignored (the port never prints)
-//      luparm[1]   luparm(2)    lprint   ignored
-//      luparm[2]   luparm(3)    maxcol   count (input)
-//      luparm[5]   luparm(6)    pivot    option 0..3 (input)
-//      luparm[7]   luparm(8)    keepLU   flag (input)
-//      luparm[9]   luparm(10)   inform   return code
-//      luparm[10]  luparm(11)   nsing    count
-//      luparm[11]  luparm(12)   jsing    INDEX: a column, -1 if none
-//      luparm[12]  luparm(13)   minlen   count
-//      luparm[14]  luparm(15)   nupdat   count
-//      luparm[15]  luparm(16)   nrank    count
-//      luparm[16]  luparm(17)   ndens1   count
-//      luparm[17]  luparm(18)   ndens2   count
-//      luparm[18]  luparm(19)   jumin    INDEX: a column, -1 if none
-//      luparm[19]  luparm(20)   numL0    count
-//      luparm[20]  luparm(21)   lenL0    count
-//      luparm[21]  luparm(22)   lenU0    count
-//      luparm[22]  luparm(23)   lenL     count
-//      luparm[23]  luparm(24)   lenU     count
-//      luparm[24]  luparm(25)   lrow     INDEX: the last used position of
-//                                        the row file, -1 if it is empty
-//                                        (LUSOL stores its length, which
-//                                        is the same number 1-based)
-//      luparm[25]  luparm(26)   ncp      count
-//      luparm[26]  luparm(27)   mersum   count
-//      luparm[27]  luparm(28)   nUtri    count
-//      luparm[28]  luparm(29)   nLtri    count
-//      luparm[29]  luparm(30)   nslack   count
-//
-//    The other luparm entries are not used. Every parmlu entry is a real
-//    value, never an index.
-//  * a, indc, indr have length lena; p, lenr, locr, iqloc, ipinv have
-//    length m; q, lenc, locc, iploc, iqinv, w have length n (as in LUSOL).
-//  * Scalar arguments that LUSOL modifies are passed by reference.
-//  * The functions never print and never terminate the program. Printing
-//    controls luparm[0] (nout) and luparm[1] (lprint) are ignored.
-//  * Scalar arguments are validated (positive dimensions, non-null
-//    pointers, documented mode values, pivoting option); a violation
-//    throws std::invalid_argument. Array lengths cannot be checked
-//    through raw pointers: as in LUSOL, the caller provides arrays of
-//    the documented lengths.
-//
-// The meaning of every luparm/parmlu entry, of the factor storage and of
-// every return code is that of LUSOL; it is summarized at each function
-// below and documented in full in the reference source.
-//
-// What the factors represent
-// --------------------------
-//  * After lu1fac with inform 0 or 1, L*U = A up to rounding, except
-//    that entries of size <= parmlu[2] (small) are dropped, from A and
-//    from the fill-in. small is an absolute tolerance: on a badly scaled
-//    A the dropped entries can be large relative to max|A|. With
-//    inform 1, the rows p[nrank..m-1] are empty; w[j] <= 0 flags the
-//    columns that appear dependent on the others, as in lu1fac's
-//    documentation: the columns q[nrank..n-1] and those whose diagonal
-//    |d| <= Utol1 or |d| <= Utol2 * (largest |entry| of column j of U). The latter keep
-//    their row of U, and a pivot of the dense phase (lu1ful) is stored
-//    even when it is 0.0.
-//  * After an update (lu8adc, lu8adr, lu8dlc, lu8dlr, lu8mod, lu8rpc,
-//    lu8rpr) with inform -1, 0, 1 or 2, the factors are consistent and
-//    L*U = A - E, where A is the updated matrix and E collects what the
-//    update threw away:
-//      - entries of size <= parmlu[2] produced during the update, and
-//        products skipped because one factor is <= parmlu[2]: parmlu[2]
-//        is compared with the factors, not with the product, so a skipped
-//        product can be much larger. lu8mod (and lu8dlr, lu8rpr) skips
-//        beta*y[i]*w[j], y = L\v, when |w[j]| <= parmlu[2] or
-//        |y[i]| <= parmlu[2]; with |beta*v| or |w| large the dropped part
-//        of A is beta*v*wd' + beta*L*yd*w', where wd and yd hold the
-//        dropped entries of w and y;
-//      - each row u of U deleted because it was judged negligible: the
-//        rank-revealing step deletes the last pivotal row p[nrank-1] of U
-//        and lowers nrank.
-//        Then E gains (L e_k) u'. For lu8adr, lu8dlc and the lu8mod
-//        family (lu8mod, lu8dlr, lu8rpr), max|u| <= parmlu[3] (Utol1).
-//        For lu8rpc and lu8adc, max|u| = |diag| on exit: once the new
-//        column is judged singular, the row is deleted whenever its
-//        largest entry lies in that column, whatever its size.
-//    A deletion can happen with inform 0 as well as -1: the update may
-//    raise the rank by one and then delete a row (lu8mod with nrank < m;
-//    lu8rpc and lu8adc, where the deleted row is the new diagonal and
-//    |diag| <= max(Utol1, Utol2*vnorm), Utol2 = parmlu[4]). E accumulates
-//    over a sequence of updates; only a new lu1fac clears it. inform 2
-//    (lu8rpc: diag much larger than vnorm) deletes nothing, but the
-//    factors may be unstable; LUSOL's advice is to refactorize.
-//  * luparm[15] (nrank) and luparm[22] (lenL) are exact. luparm[23]
-//    (lenU) is exact after lu1fac but can fall short of the stored
-//    entries of U after updates (each update that adds a new row to U
-//    through elimination below nrank adds one uncounted entry, as in
-//    LUSOL). Do not use lenU - nsing or lenU as the number of stored
-//    entries of U; sum lenr[p[k]] over k = 0..nrank-1.
-//  * The update routines require locc[j] = -1 for every column j on
-//    entry (lu1fac and every update with inform != 7 leave it so).
-//  * inform 7 (lena too small) from an update leaves the factors
-//    unusable: refactorize with a larger lena.
+// A Factorization owns sparse LU factors A = L*U of an m x n matrix (square or
+// rectangular, possibly singular), computed and updated by the routines of
+// lusol/routines.hpp (namespace lusol::raw), and owns their storage.
+//   * L is a row permutation of a unit lower triangular matrix and U a row and
+//     column permutation of an upper trapezoidal matrix. row_order() and
+//     column_order() (p and q) give the pivot sequence: position k pivots on
+//     row p[k] and column q[k].
+//   * All indices are 0-based; "none" is -1.
+//   * Misuse (wrong sizes, out-of-range indices, duplicate entries, a call in
+//     the wrong state, invalid options) throws std::invalid_argument or
+//     std::logic_error. Numerical outcomes (singular, non-finite input, storage
+//     limit, unstable update) are returned as status values.
+//   * The object never refactorizes, repairs, scales or equilibrates by itself:
+//     it reports (statuses, rank, singularities, refactorization advice) and the
+//     caller decides.
+//   * Thread safety: the library has no global mutable state other than an
+//     atomic counter, so distinct objects may be used concurrently. Const member
+//     functions may run concurrently on one object; the const solves that need
+//     scratch take a SolveWorkspace, one per thread. Non-const member functions
+//     need exclusive access.
 #ifndef LUSOL_LUSOL_HPP
 #define LUSOL_LUSOL_HPP
 
+#include <concepts>
 #include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "lusol/routines.hpp"
 
 namespace lusol {
 
-// Integer type of all indices and integer parameters. The reference
-// build of LUSOL (its makefile and C interface) uses 64-bit integers
-// throughout, so the port does too.
-using Index = std::int64_t;
+// The version of this library (as in CMake's project version).
+inline constexpr int kVersionMajor = 0;
+inline constexpr int kVersionMinor = 2;
+inline constexpr int kVersionPatch = 0;
 
-// lu1fac computes a factorization A = L*U of the sparse m x n matrix A,
-// given as nelem triples (a[l], indc[l], indr[l]) = (aij, i, j).
-// Row indices go in indc, column indices in indr.
-//
-// Inputs:  luparm[2] maxcol, luparm[5] pivoting (0 TPP, 1 TRP, 2 TCP,
-//          3 TSP), luparm[7] keepLU; parmlu[0] Ltol1, [1] Ltol2,
-//          [2] small, [3] Utol1, [4] Utol2, [5] Uspace, [6] dens1,
-//          [7] dens2.
-// Outputs: the factors in a, indc, indr, p, q, lenc, lenr, locc, locr;
-//          w[j] <= 0 marks apparently dependent columns; luparm[9..29]
-//          and parmlu[9..15] statistics; inform as in LUSOL:
-//          0 ok, 1 singular, 3 index out of range, 4 duplicate entry,
-//          7 lena too small (see luparm[12] minlen), 8 internal error,
-//          9 TSP found no diagonal pivot, 10 other fatal error,
-//          11 (not in LUSOL) some a[l], l < nelem, is NaN or Inf: the
-//          call returns before touching the entries; luparm[9..29] and
-//          parmlu[9..15] are set as for the other error returns.
-//          inform 11 checks the input only. Finite entries whose
-//          elimination overflows are not detected: lu1fac can then return
-//          inform 0 or 1 with Inf or NaN in the factors (Umax = parmlu[11]
-//          is Inf). Scale A so that its entries are far from the overflow
-//          threshold.
-void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu,
-            double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
-            Index* locc, Index* locr, Index* iploc, Index* iqloc, Index* ipinv, Index* iqinv,
-            double* w, Index& inform);
+// Index types accepted in input views. Entries are copied into the 64-bit
+// internal storage, which LUSOL overwrites anyway.
+template <class I>
+concept InputIndex = std::same_as<I, std::int32_t> || std::same_as<I, std::int64_t>;
 
-// lu6sol solves with the factors from lu1fac (and any updates):
-//   mode 1: L v = v(input)      mode 2: L'v = v(input)
-//   mode 3: U w = v             mode 4: U'v = w  (w destroyed)
-//   mode 5: A w = v (v altered) mode 6: A'v = w  (w destroyed)
-//   mode 7, 8: the symmetric (TSP) solves of the reference.
-// v has length m, w length n; they must not overlap.
-// inform = 0, or 1 if the system appears incompatible (parmlu[19] resid).
-void lu6sol(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm,
-            double* parmlu, const double* a, const Index* indc, const Index* indr,
-            const Index* p, const Index* q, const Index* lenc, const Index* lenr,
-            const Index* locc, const Index* locr, Index& inform);
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
 
-// lu6mul forms products with the factors:
-//   mode 1: v = L v                 (w not touched)
-//   mode 2: v = L'v                 (w not touched)
-//   mode 3: v = U w                 (w not altered)
-//   mode 4: w = U'v                 (v not altered)
-//   mode 5: v = A w                 (w not altered)
-//   mode 6: w = A'v                 (v is changed to L'v)
-// For mode >= 3, v and w must not overlap. lenc and locc are not used.
-void lu6mul(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm,
-            double* parmlu, const double* a, const Index* indc, const Index* indr,
-            const Index* p, const Index* q, const Index* lenc, const Index* lenr,
-            const Index* locc, const Index* locr);
+// Compressed sparse column matrix: column j holds the entries
+// col_start[j] .. col_start[j+1]-1 of row_index and values, rows in any order.
+// Entries with |value| <= Options::drop_tolerance are dropped, as in LUSOL.
+// Checked (std::invalid_argument): sizes, col_start[0] == 0, col_start
+// nondecreasing, row indices in range; duplicate (row, column) pairs.
+template <InputIndex I>
+struct CscView {
+  Index rows = 0;
+  Index cols = 0;
+  std::span<const I> col_start;    // cols + 1 entries
+  std::span<const I> row_index;    // at least col_start[cols] entries
+  std::span<const double> values;  // at least col_start[cols] entries
+};
 
-// lu8rpc replaces column jrep of A (Bartels-Golub update).
-// mode1 = 0: the old column is taken to be zero and is not removed from U,
-//            so U must hold no entry in column jrep. This holds for a
-//            column added by lu8adc or replaced earlier with mode1 = 1 and
-//            mode2 = 0; it is not ensured by a zero column of A: lu1fac's
-//            dense phase stores its pivots even when they are 0.0, and
-//            after updates U can hold the rounding error of a column of A
-//            that became zero. An entry left in column jrep gives a row of
-//            U with two entries in that column and wrong factors. If in
-//            doubt, use mode1 = 1.
-// mode1 = 1: the old column is removed from U.
-// mode2 = 0: new column zero; 1: v holds the new column (on exit
-// L v = a(new)); 2: v already satisfies L v = a(new). w is unused.
-// inform: -1 rank decreased, 0 same, 1 increased, 2 unstable,
-// 7 lena too small, 8 jrep not in [0, n-1].
-void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* v, double* w,
-            Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr,
-            Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr,
-            Index& inform, double& diag, double& vnorm);
+// Coordinate (triplet) matrix, entries in any order; same rules as CscView.
+template <InputIndex I>
+struct TripletView {
+  Index rows = 0;
+  Index cols = 0;
+  std::span<const I> row_index;
+  std::span<const I> col_index;
+  std::span<const double> values;
+};
 
-// lu8adc adds a(new) as the last column of A, column n-1 (dimension
-// grows from n-1 to n: arrays indexed by column must have room for n
-// entries). Sets locc[n-1] = -1 and q[n-1] = n-1, then calls
-// lu8rpc(0, mode, ..., jrep = n-1)
-// with luparm[1] temporarily set to -1 (restored on exit).
-// mode 1: v holds a(new); mode 2: v satisfies L v = a(new); on exit
-// L v = a(new) in both cases. w is not used.
-// inform: 0 rank unchanged, 1 rank increased, 7 lena too small (other
-// lu8rpc codes are passed through).
-void lu8adc(Index mode, Index m, Index n, double* v, double* w, Index lena, Index* luparm,
-            double* parmlu, double* a, Index* indc, Index* indr, Index* p, Index* q,
-            Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform, double& diag,
-            double& vnorm);
+// A selection of columns of [A, slack_value * I]: column k of the factorized
+// matrix B is
+//   A(:, columns[k])                       if columns[k] < A.cols,
+//   slack_value * e_(columns[k] - A.cols)  if A.cols <= columns[k] < A.cols + A.rows.
+// This is the basis of an LP or QP with slacks. B has A.rows rows and
+// columns.size() columns. Only the selected columns of A are read and checked,
+// so the cost does not depend on the number of entries of A. A column may be
+// selected twice (B is then singular, which is reported).
+template <InputIndex I>
+struct ColumnSelection {
+  std::span<const I> columns;
+  double slack_value = 1.0;
+};
 
-// lu8adr adds the row w as the last row of A, row m-1 (dimension grows from m-1
-// to m: arrays indexed by row must have room for m entries). w is not
-// altered.
-// inform: 0 rank unchanged, 1 rank increased, 7 lena too small.
-void lu8adr(Index m, Index n, double* w, Index lena, Index* luparm, double* parmlu,
-            double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
-            Index* locc, Index* locr, Index& inform, double& diag);
+// ---------------------------------------------------------------------------
+// Options
+// ---------------------------------------------------------------------------
 
-// lu8dlc deletes column jdel of A. Columns to the right of jdel are
-// renumbered (shifted one place left) in q and in U; the caller must
-// then change n to n-1.
-// inform: -1 rank decreased, 0 same, 7 lena too small, 8 jdel not in
-// [0, n-1].
-void lu8dlc(Index m, Index n, Index jdel, Index lena, Index* luparm, double* parmlu, double* a,
-            Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
-            Index* locc, Index* locr, Index& inform);
+enum class Pivoting : std::uint8_t {
+  kPartial,    // TPP: threshold partial pivoting (fastest; weakest at revealing rank)
+  kRook,       // TRP: threshold rook pivoting (rank-revealing)
+  kComplete,   // TCP: threshold complete pivoting (rank-revealing)
+  kSymmetric,  // TSP: diagonal pivots, for symmetric definite or quasi-definite
+               //      matrices; needs rows == cols
+};
 
-// lu8dlr deletes row idel of A as the rank-one modification
-// A - e(idel) w' (via lu8mod), then renumbers rows so row idel (now
-// zero) becomes row m-1 and rows idel+1..m-1 shift up; m does not change.
-// mode 1: the old row is computed from the factors into w;
-// mode 2: w holds the old row. v is workspace (length m).
-// luparm[1] is set to -1 during the call and restored on exit.
-// inform: -1 rank decreased, 0 same, 1 increased, 7 lena too small,
-// 8 idel not in [0, m-1].
-void lu8dlr(Index mode, Index m, Index n, Index idel, double* v, double* w, Index lena,
-            Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p,
-            Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform);
+// How much storage (entries of the value and index arrays, 24 bytes each) the
+// factorization runs with. These are the library's own choices, not LUSOL's.
+// The length LUSOL works with depends on these options and the input only,
+// never on what the object allocated before, so neither does the result.
+struct StorageOptions {
+  // Length of the first attempt; 0 = the schedule
+  //   max(initial_factor * nnz + 2 * (rows + cols), 10 * rows, 10 * cols, 10000),
+  // nnz = entries of the input (selected columns). A nonzero value is used as
+  // given, raised to the least length lu1fac accepts if smaller (nnz; with
+  // rook or complete pivoting also rows + 1 or cols + 1).
+  std::int64_t initial_length = 0;
+  double initial_factor = 5.0;
+  // After an attempt that runs out of storage, the next length is
+  //   max(growth_factor * length, the minimum LUSOL reports, length + 1);
+  // the same factor sizes the growth in updates (at least what the update needs).
+  double growth_factor = 2.0;
+  // Upper limit on the length; 0 = none. Reaching it is reported, never ignored.
+  std::int64_t max_length = 0;
+};
 
-// lu8mod applies the rank-one modification A + beta*v*w'.
-// mode 1: v holds v; on exit v holds y with L y = v.
-// mode 2: v already holds y with L y = v. w is not altered.
-// inform: -1 rank decreased, 0 same, 1 increased, 7 lena too small.
-void lu8mod(Index mode, Index m, Index n, double beta, double* v, double* w, Index lena,
-            Index* luparm, double* parmlu, double* a, Index* indc, Index* indr, Index* p,
-            Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr, Index& inform);
+// When refactorization_advice() reports that a new factorization is due.
+// These thresholds are the library's own defaults; the object only reports.
+struct RefactorizationPolicy {
+  Index max_updates = 100;      // updates since the last factorization
+  double max_fill_ratio = 3.0;  // nnz(L) + nnz(U) against their values after factorizing
+};
 
-// lu8rpr replaces row irep of A (w(old)) by w(new), as the rank-one
-// modification A - e(irep) (w(old) - w(new))' (via lu8mod).
-// mode1 0: w(old) = 0 (w is overwritten);
-//       1: w(old) computed from the factors into w;
-//       2: w holds w(old); on exit w(old) - w(new);
-//       3: w holds w(old) - w(new) (not altered; wnew, mode2 unused);
-//       4: w holds w(new) - w(old) (not altered; wnew, mode2 unused).
-// mode2 (mode1 <= 2) 0: w(new) = 0 (wnew unused); 1: wnew holds w(new).
-// v is workspace (length m). luparm[1] is set to -1 during the call and
-// restored on exit.
-// inform: -1 rank decreased, 0 same, 1 increased, 7 lena too small,
-// 8 irep not in [0, m-1].
-void lu8rpr(Index mode1, Index mode2, Index m, Index n, Index irep, double* v, double* w,
-            double* wnew, Index lena, Index* luparm, double* parmlu, double* a, Index* indc,
-            Index* indr, Index* p, Index* q, Index* lenc, Index* lenr, Index* locc,
-            Index* locr, Index& inform);
+// Every LUSOL input parameter (luparm, parmlu) has a field here. Defaults are
+// the values LUSOL documents as typical (lusol.f90), except solve_zero_tolerance
+// and the two nested structs, which are this library's own.
+struct Options {
+  Pivoting pivoting = Pivoting::kPartial;  // luparm[5]
+  Index max_search_columns = 5;            // luparm[2] maxcol: columns searched per pivot
+  bool keep_factors = true;                // luparm[7] keepLU: false = rank and orders only
+  double factor_tolerance = 10.0;          // parmlu[0] Ltol1: |L_ij| bound in factorize
+                                           //   (TPP 10 or 100; TRP, TCP, TSP 4 to 10)
+  double update_tolerance = 10.0;          // parmlu[1] Ltol2: |L_ij| bound in updates
+  double drop_tolerance = 3.0e-13;         // parmlu[2] small: entries with |x| <= small are
+                                           //   dropped in factorize and updates (absolute)
+  double singularity_tolerance = 3.7e-11;  // parmlu[3] Utol1: |U_kk| <= Utol1 flags q[k]
+  double relative_singularity_tolerance = 3.7e-11;  // parmlu[4] Utol2: |U_kk| <= Utol2 *
+                                                    //   max|U(:, q[k])| flags q[k]
+  double compression_factor = 3.0;  // parmlu[5] Uspace: compress a file whose length exceeds
+                                    //   this times its live entries
+  double density_rows_off = 0.3;    // parmlu[6] dens1: from this density, search columns only
+  double density_dense = 0.5;       // parmlu[7] dens2: from this density, switch to dense LU
+                                    //   (if storage allows)
+  // Entries with |x| <= solve_zero_tolerance are treated as zero in solves.
+  // 0 skips exact zeros only, so the solves are scale invariant. LUSOL uses
+  // drop_tolerance here (absolute): set it to drop_tolerance for LUSOL's solves.
+  double solve_zero_tolerance = 0.0;
+  StorageOptions storage;
+  RefactorizationPolicy refactorization;
+};
+
+// ---------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------
+
+enum class [[nodiscard]] FactorStatus : std::uint8_t {
+  kOk,               // rank() == min(rows, cols) and no diagonal of U flagged small
+  kSingular,         // factors valid, but rank() < min(rows, cols) or a diagonal of U was
+                     //   flagged small; see singularities(). (LUSOL's inform 1 also
+                     //   covers a wide matrix's columns beyond the rank; this does not.)
+  kNonFiniteInput,   // an entry is NaN or Inf; no factors
+  kNoDiagonalPivot,  // Pivoting::kSymmetric found no acceptable diagonal pivot; no factors
+  kOutOfStorage,     // StorageOptions::max_length reached; no factors
+};
+
+enum class [[nodiscard]] UpdateStatus : std::uint8_t {
+  kOk,            // factors updated, rank == min(rows, cols)
+  kSingular,      // factors updated, rank < min(rows, cols)
+  kUnstable,      // factors updated (rank() is current), but LUSOL's stability test
+                  //   failed: |diagonal| * relative_singularity_tolerance > norm. Column
+                  //   updates only. As in LUSOL this also happens when the new column
+                  //   has no part in the old rows of U (norm 0), for example when an
+                  //   update restores the rank. LUSOL's advice: refactorize.
+  kOutOfStorage,  // StorageOptions::max_length reached during the update; no factors
+  kNonFiniteInput,  // beta or an entry of a vector (or of an L-solved column) is NaN or
+                    //   Inf. Checked before anything is touched: the factors, the rank,
+                    //   the update count and the advice are exactly as before the call and
+                    //   remain usable, and an LSolvedColumn made from them stays valid.
+                    //   (The status factorize uses for such input; there the factors are
+                    //   lost, here the old ones are kept.) Not checked: values that turn
+                    //   non-finite by overflow inside the update.
+};
+
+struct [[nodiscard]] UpdateResult {
+  UpdateStatus status = UpdateStatus::kOk;
+  int rank_change = 0;  // -1, 0 or +1
+  double diagonal = 0;  // new diagonal of U (column and row updates; else 0)
+  double norm = 0;      // 1-norm of the new column's part in U (column updates; else 0)
+};
+
+enum class RefactorizationReason : std::uint32_t {
+  kUpdateCount = 1u << 0,          // RefactorizationPolicy::max_updates reached
+  kFill = 1u << 1,                 // RefactorizationPolicy::max_fill_ratio exceeded
+  kUnstableUpdate = 1u << 2,       // an update returned UpdateStatus::kUnstable
+  kRankChangedByUpdate = 1u << 3,  // an update changed the rank
+};
+struct RefactorizationAdvice {
+  std::uint32_t reasons = 0;  // bits of RefactorizationReason
+  bool due() const noexcept { return reasons != 0; }
+  bool has(RefactorizationReason r) const noexcept {
+    return (reasons & static_cast<std::uint32_t>(r)) != 0;
+  }
+};
+
+// What a solve reports besides its solution: residual is the 1-norm of the
+// components of the right-hand side that lie beyond the rank (rows p[k],
+// k >= rank()) after the solve with L (solve, solve_u) or with U'
+// (solve_transpose, solve_u_transpose), which the solution cannot match. It is
+// zero when rank() == rows() (resp. cols()). For a consistent singular system
+// it is a rounding-level number, not necessarily zero. Diagonals within the
+// rank that were flagged small are divided by like the others (LUSOL's dense
+// phase keeps every pivot): the residual does not account for them.
+struct SolveInfo {
+  double residual = 0;
+};
+
+// A position of the pivot sequence judged dependent at the last factorization.
+struct Singularity {
+  Index position;   // k
+  Index column;     // q[k], or -1 if k >= cols (a tall matrix's unpivoted row)
+  Index row;        // p[k], or -1 if k >= rows (a wide matrix's surplus column)
+  double diagonal;  // |U_kk| if k < rank(), else 0
+};
+
+struct Statistics {
+  // Of the last factorization (LUSOL's names in parentheses).
+  Index rank = 0;                  // current rank (nrank)
+  Index flagged_columns = 0;       // nsing: columns flagged dependent
+  Index l0_columns = 0;            // numL0
+  Index l0_nonzeros = 0;           // lenL0
+  Index u0_nonzeros = 0;           // lenU0
+  Index dense_columns_1 = 0;       // ndens1: columns left when the density reached dens1
+  Index dense_columns_2 = 0;       // ndens2: columns left when it reached dens2
+  Index markowitz_sum = 0;         // mersum
+  Index triangular_u_rows = 0;     // nUtri
+  Index triangular_l_rows = 0;     // nLtri
+  Index slacks = 0;                // nslack: unit columns at the start of U
+  Index min_diagonal_column = -1;  // jumin: column of the smallest |U_kk|
+  double a_max = 0;                // Amax: max |a_ij|
+  double ak_max = 0;               // Akmax: max |entry| generated (TRP, TCP, TSP)
+  double growth = 0;               // TPP: Umax / Amax; else Akmax / Amax
+  double u_diagonal_max = 0;       // DUmax
+  double u_diagonal_min = 0;       // DUmin
+  double l_max = 0;                // Lmax: max |L_ij|
+  double u_max = 0;                // Umax: max |U_ij|
+  // Current (after updates).
+  Index l_nonzeros = 0;  // lenL
+  Index u_nonzeros = 0;  // entries stored in U, counted (LUSOL's lenU can fall short)
+  Index updates = 0;     // updates since the factorization
+  // Storage: never part of the result.
+  std::int64_t storage_length = 0;    // the length LUSOL works with now
+  std::int64_t storage_capacity = 0;  // entries allocated
+  Index factor_attempts = 0;          // lu1fac runs of the last factorize (1 = first fit)
+  Index storage_growths = 0;          // growths in updates since the factorization
+  Index compressions = 0;             // ncp
+};
+
+// One elementary operation of L^{-1}: v[row] += value * v[pivot_row]. L^{-1}
+// applies entries 0, 1, ..., l_size()-1 in this order; the first
+// l_initial_size() come from the factorization, the rest from updates.
+struct LEntry {
+  Index row;
+  Index pivot_row;
+  double value;
+};
+
+// One row of U: U(row, column) = diagonal, U(row, columns[t]) = values[t].
+struct URow {
+  Index row;
+  Index column;
+  double diagonal;
+  std::span<const Index> columns;
+  std::span<const double> values;
+};
+
+namespace detail {
+struct FactorizationAccess;  // the tests' read access
+struct WorkspaceAccess;
+struct SpikeAccess;
+}  // namespace detail
+
+// L^{-1} a for a column a, as solve_l computes it for an update (the first
+// half of an FTRAN). replace_column, add_column and rank_one_update accept it
+// and skip their own solve with L. It records the factors it was computed
+// with: using it after any change of those factors throws std::logic_error.
+class LSolvedColumn {
+ public:
+  LSolvedColumn() = default;
+  std::span<const double> values() const noexcept { return values_; }
+
+ private:
+  friend class Factorization;
+  friend struct detail::SpikeAccess;
+  std::vector<double> values_;
+  std::uint64_t stamp_ = 0;
+};
+
+// Scratch for the const solves and products that need it: max(rows, cols)
+// doubles, allocated on first use if smaller. One per concurrent caller.
+class SolveWorkspace {
+ public:
+  SolveWorkspace() = default;
+  // size >= 0, else std::invalid_argument.
+  explicit SolveWorkspace(Index size);
+  void resize(Index size);
+  Index size() const noexcept { return static_cast<Index>(buffer_.size()); }
+
+ private:
+  friend struct detail::WorkspaceAccess;
+  std::vector<double> buffer_;
+};
+
+
+// ---------------------------------------------------------------------------
+// The factorization
+// ---------------------------------------------------------------------------
+
+class Factorization {
+ public:
+  explicit Factorization(const Options& options = {});  // validates the options
+  ~Factorization();
+  Factorization(const Factorization&);  // deep copy
+  Factorization& operator=(const Factorization&);
+  // A moved-from object may only be destroyed, assigned to or copied (the copy
+  // is again moved-from).
+  Factorization(Factorization&&) noexcept;
+  Factorization& operator=(Factorization&&) noexcept;
+
+  // Options. Validated (std::invalid_argument); on an exception the options
+  // are unchanged. A change never alters factors that exist, and takes effect
+  // as follows (read at the time of the call named):
+  //   * pivoting, max_search_columns, keep_factors, factor_tolerance,
+  //     density_rows_off, density_dense: at the next factorize. (What a
+  //     factorization kept, keep_factors, stays what it was: has_factors()
+  //     does not change by set_options.)
+  //   * update_tolerance: at the next update.
+  //   * singularity_tolerance, relative_singularity_tolerance, compression_factor:
+  //     at the next factorize and at the next update (both read them).
+  //   * drop_tolerance: at the next update and at the next factorize; it is also
+  //     what solve_l(a, out) uses, at that call.
+  //   * storage.initial_length, initial_factor: at the next factorize;
+  //     storage.growth_factor and storage.max_length: at the next factorize and
+  //     at every growth in an update.
+  //   * solve_zero_tolerance: at the next solve (solve, solve_transpose,
+  //     solve_l, solve_l_transpose, solve_u, solve_u_transpose).
+  //   * refactorization (the policy): immediately, at the next
+  //     refactorization_advice().
+  const Options& options() const noexcept;
+  void set_options(const Options& options);
+
+  // Allocate for matrices up to rows x cols and the given storage length.
+  // Changes no result.
+  void reserve(Index rows, Index cols, std::int64_t storage_length);
+
+  // ---- Factorize. Replaces any previous factors. -------------------------
+  // The arguments are validated first (sizes, col_start, index ranges, the
+  // views not pointing into this object's own storage, e.g. into row_order(),
+  // column_order() or u_row()): if that throws std::invalid_argument, nothing
+  // has started and the object is exactly as before the call, old factors
+  // included. From then on the old factors are gone: kNonFiniteInput,
+  // kNoDiagonalPivot, kOutOfStorage, and any exception thrown later (a
+  // duplicate (row, column) entry, which lu1fac finds, is reported as
+  // std::invalid_argument but is such a later failure; std::bad_alloc) leave
+  // the object without factors, otherwise valid. An attempt that runs out of
+  // storage is repeated with more (StorageOptions).
+  // An input view that overlaps an array of this object throws before anything
+  // changes: copy the data first, if you need it.
+  template <InputIndex I>
+  FactorStatus factorize(const CscView<I>& a);
+  template <InputIndex I>
+  FactorStatus factorize(const CscView<I>& a, const ColumnSelection<I>& selection);
+  template <InputIndex I>
+  FactorStatus factorize(const TripletView<I>& a);
+
+  // ---- State and rank ------------------------------------------------------
+  // True after a factorization with status kOk or kSingular and keep_factors,
+  // while no update lost the factors. Solves, products, views of L and U and
+  // updates need it (else std::logic_error).
+  bool has_factors() const noexcept;
+  // True after a factorization with status kOk or kSingular, also without
+  // keep_factors: rank(), the orders and singularities() are available.
+  bool has_pivot_order() const noexcept;
+  Index rows() const noexcept;
+  Index cols() const noexcept;
+  // LUSOL's nrank: the number of pivots, current after updates. Positions
+  // k < rank() whose diagonal was flagged small also count (singularities()),
+  // so cols() - statistics().flagged_columns is the rank the factorization
+  // reveals.
+  Index rank() const noexcept;
+  Statistics statistics() const;   // O(rows)
+
+  // Pivot sequence, current after updates: position k pivots on row_order()[k]
+  // and column_order()[k]; positions k >= rank() are not pivoted.
+  std::span<const Index> row_order() const noexcept;     // p, rows() entries
+  std::span<const Index> column_order() const noexcept;  // q, cols() entries
+
+  // Rank evidence of the last factorization. After an update they throw
+  // std::logic_error: the factors no longer match them.
+  //
+  // singularities(): every position k that lies beyond the rank or whose
+  // diagonal was flagged (Utol1, Utol2), in increasing k. LUSOL's slack repair
+  // of a square basis B replaces column `column` of B by the unit column
+  // e_row (a slack) for every entry, then factorizes again. What is
+  // guaranteed (shown in the tests):
+  //   * If every entry lies beyond the rank, one round gives a B that is
+  //     nonsingular in exact arithmetic: row p[k] is not a pivot row of L, so
+  //     L^{-1} e_p[k] = e_p[k], and the repaired B equals L times a matrix
+  //     whose pivotal block is the old U(0:rank, 0:rank).
+  //   * An entry within the rank (a small diagonal) has no such property: the
+  //     repaired B can be singular again, and another round is needed.
+  //   * With ColumnSelection::slack_value = +1 or -1, distinct unit columns
+  //     are slacks that lu1fac pivots first and never flags, and each round
+  //     turns at least one other column (structural, or a repeated slack) into
+  //     a new slack: the rounds end with kOk after at most as many rounds as B
+  //     has such other columns.
+  std::vector<Singularity> singularities() const;
+  // |w[j]| of lu1fac for column j: max |U(:, j)| at the factorization (with
+  // keep_factors = false: the diagonal of U in column j).
+  double column_u_max(Index j) const;
+
+  // ---- Solves (rows() = m, cols() = n) -------------------------------------
+  // x (n) solves A x = b (m); y (m) solves A' y = c (n). For singular or
+  // rectangular A the solution is LUSOL's: components beyond the rank are zero.
+  // The convenience forms use the object's own workspace (not const); the const
+  // forms take one.
+  SolveInfo solve(std::span<const double> b, std::span<double> x);
+  SolveInfo solve(std::span<const double> b, std::span<double> x, SolveWorkspace& ws) const;
+  SolveInfo solve_transpose(std::span<const double> c, std::span<double> y);
+  SolveInfo solve_transpose(std::span<const double> c, std::span<double> y,
+                            SolveWorkspace& ws) const;
+
+  // Partial solves, in place or with the input overwritten, as in LUSOL.
+  // solve_l, solve_l_transpose, multiply_l and multiply_l_transpose work in
+  // place on their one vector. In every function with two vectors, other than
+  // solve, solve_transpose and multiply_transpose(y, x, ws), the two must not
+  // share any address, not even partly (the routines read one while writing the
+  // other): std::invalid_argument is thrown, before anything is written. In
+  // solve(b, x), solve_transpose(c, y) and multiply_transpose(y, x, ws) the
+  // input is copied first, so the two may be the same vector, and may overlap. solve_l(a, out) needs a to be other
+  // than out.values(). A vector that is written must not point into this
+  // object's own storage (std::invalid_argument).
+  // solve(b, x) is solve_l(b) followed by solve_u(b, x); solve_transpose(c, y)
+  // is solve_u_transpose(c, y) followed by solve_l_transpose(y).
+  void solve_l(std::span<double> v) const;            // v (m) := L^{-1} v
+  void solve_l_transpose(std::span<double> v) const;  // v (m) := L^{-T} v
+  SolveInfo solve_u(std::span<const double> v, std::span<double> w) const;  // w (n): U w = v
+  SolveInfo solve_u_transpose(std::span<double> w, std::span<double> v) const;  // v (m):
+                                                                     // U' v = w; w overwritten
+  // out := L^{-1} a (m) for an update, with drop_tolerance as the zero
+  // tolerance (as the update's own solve with L): replace_column(j, out)
+  // gives bitwise the same factors as replace_column(j, a).
+  void solve_l(std::span<const double> a, LSolvedColumn& out) const;
+
+  // ---- Products with the factors ------------------------------------------
+  // With L*U, the matrix the factors represent (it differs from the input by
+  // the dropped entries): y (m) = L U x (n); x (n) = (L U)' y (m).
+  void multiply(std::span<const double> x, std::span<double> y) const;
+  void multiply_transpose(std::span<const double> y, std::span<double> x,
+                          SolveWorkspace& ws) const;
+  void multiply_l(std::span<double> v) const;            // v (m) := L v
+  void multiply_l_transpose(std::span<double> v) const;  // v (m) := L' v
+  void multiply_u(std::span<const double> w, std::span<double> v) const;  // v (m) := U w (n)
+  void multiply_u_transpose(std::span<const double> v, std::span<double> w) const;  // w := U'v
+
+  // ---- Updates (Bartels-Golub; LUSOL's lu8 routines) ------------------------
+  // Each needs has_factors(). The data is copied before anything changes: an
+  // input that points into this object's own storage (a view of u_row(), for
+  // example) throws std::invalid_argument, and non-finite data returns
+  // UpdateStatus::kNonFiniteInput with the factors untouched. Storage grows inside the update when needed
+  // (StorageOptions); the result does not depend on it. On kOutOfStorage, and
+  // if std::bad_alloc is thrown, the object holds no factors (copy the object
+  // first to be able to go back).
+  // Column j := a (m), or := the column whose L^{-1} a is `spike`.
+  UpdateResult replace_column(Index j, std::span<const double> a);
+  UpdateResult replace_column(Index j, const LSolvedColumn& spike);
+  // Append a as column n; cols() grows by one.
+  UpdateResult add_column(std::span<const double> a);
+  UpdateResult add_column(const LSolvedColumn& spike);
+  // Delete column j; columns j+1.. move to j..; cols() shrinks by one (needs cols() >= 2).
+  UpdateResult delete_column(Index j);
+  // Append `row` (n) as row m; rows() grows by one.
+  UpdateResult add_row(std::span<const double> row);
+  // Row i := `row` (n); the old row is computed from the factors.
+  UpdateResult replace_row(Index i, std::span<const double> row);
+  // Row i := 0, then rows i+1..m-1 move up one and the zero row becomes row
+  // m-1; rows() does not change (LUSOL's row deletion, lu8dlr).
+  UpdateResult zero_row_to_end(Index i);
+  // A := A + beta v w', v (m), w (n); or with y = L^{-1} v given.
+  UpdateResult rank_one_update(double beta, std::span<const double> v,
+                               std::span<const double> w);
+  UpdateResult rank_one_update(double beta, const LSolvedColumn& y, std::span<const double> w);
+
+  // Whether a refactorization is due by the policy and the updates' outcomes.
+  // The object only reports; the caller owns A and decides. The fill is
+  // l_nonzeros + u_nonzeros as statistics() reports them, the entries of U
+  // counted from the row lengths (LUSOL's own counter can fall short); the
+  // count costs O(rank()) per call.
+  RefactorizationAdvice refactorization_advice() const noexcept;
+
+  // ---- Read access to the factors (needs has_factors()) ---------------------
+  // Spans stay valid until the next non-const call.
+  double pivot(Index k) const;            // U_kk, k < rank()
+  Index l_size() const noexcept;          // number of LEntry
+  Index l_initial_size() const noexcept;  // of which from the factorization
+  LEntry l_entry(Index t) const;          // t < l_size()
+  URow u_row(Index k) const;              // the row of U at position k < rank()
+
+ private:
+  friend struct detail::FactorizationAccess;
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace lusol
 

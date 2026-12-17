@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(lusol-cpp
-  VERSION 0.1.0
+  VERSION 0.2.0
   DESCRIPTION "C++ port of LUSOL, the sparse LU factorization package (MIT OR BSD-3-Clause)"
   HOMEPAGE_URL "https://github.com/GrantHecht/lusol-cpp"
   LANGUAGES CXX)
@@ -27,7 +27,8 @@ add_library(lusol
   src/lusol7b.cpp
   src/lusol8a.cpp
   src/lusol8b.cpp
-  src/lusol_check.cpp)
+  src/lusol_check.cpp
+  src/factorization.cpp)
 add_library(lusol::lusol ALIAS lusol)
 
 target_compile_features(lusol PUBLIC cxx_std_20)
@@ -40,9 +41,16 @@ target_include_directories(lusol
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 if(MSVC)
-  target_compile_options(lusol PRIVATE /W4)
+  # /EHsc explicitly: the library throws, and CMAKE_CXX_FLAGS given on the command
+  # line replaces CMake's default that holds it (without it objects are not
+  # destroyed when an exception passes through).
+  target_compile_options(lusol PRIVATE /W4 /EHsc)
 else()
   target_compile_options(lusol PRIVATE -Wall -Wextra -Wpedantic)
+  # No fused multiply-add contraction: LUSOL's code paths depend on where the
+  # factors lie in storage, and a*b + c contracted on one path but not on
+  # another rounds differently, so results would depend on the storage.
+  target_compile_options(lusol PRIVATE -ffp-contract=off)
 endif()
 
 if(LUSOL_BUILD_TESTS)
