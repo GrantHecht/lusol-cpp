@@ -122,6 +122,14 @@
 //    entry (lu1fac and every update with inform != 7 leave it so).
 //  * inform 7 (lena too small) from an update leaves the factors
 //    unusable: refactorize with a larger lena.
+//  * inform 12 (not in LUSOL; lu1fac and every update): a NaN or Inf
+//    arose from finite data (the elimination or the update overflowed).
+//    The factors are unusable, as after inform 7: refactorize, after
+//    scaling A so that its entries are far from the overflow threshold.
+//    LUSOL returns 0 or 1 here (-1..2 from an update), with the NaN or
+//    Inf in L or U, and can index outside its arrays when one reaches
+//    the dense LU. No inform 0, 1 (or -1..2) leaves a NaN or Inf in L
+//    or U.
 #ifndef LUSOL_ROUTINES_HPP
 #define LUSOL_ROUTINES_HPP
 
@@ -149,15 +157,16 @@ namespace raw {
 //          and parmlu[9..15] statistics; inform as in LUSOL:
 //          0 ok, 1 singular, 3 index out of range, 4 duplicate entry,
 //          7 lena too small (see luparm[12] minlen), 8 internal error,
-//          9 TSP found no diagonal pivot, 10 other fatal error,
+//          9 TSP found no diagonal pivot (12 instead if a NaN or Inf
+//          is left among the entries not yet eliminated), 10 other
+//          fatal error,
 //          11 (not in LUSOL) some a[l], l < nelem, is NaN or Inf: the
 //          call returns before touching the entries; luparm[9..29] and
 //          parmlu[9..15] are set as for the other error returns.
-//          inform 11 checks the input only. Finite entries whose
-//          elimination overflows are not detected: lu1fac can then return
-//          inform 0 or 1 with Inf or NaN in the factors (Umax = parmlu[11]
-//          is Inf). Scale A so that its entries are far from the overflow
-//          threshold.
+//          12 (not in LUSOL) the entries are finite, but the
+//          elimination produced a NaN or Inf (overflow): no factors
+//          (see above). luparm[9..29] and parmlu[9..15] are set as for
+//          the other error returns.
 void lu1fac(Index m, Index n, Index nelem, Index lena, Index* luparm, double* parmlu,
             double* a, Index* indc, Index* indr, Index* p, Index* q, Index* lenc, Index* lenr,
             Index* locc, Index* locr, Index* iploc, Index* iqloc, Index* ipinv, Index* iqinv,
@@ -202,7 +211,8 @@ void lu6mul(Index mode, Index m, Index n, double* v, double* w, Index lena, Inde
 // mode2 = 0: new column zero; 1: v holds the new column (on exit
 // L v = a(new)); 2: v already satisfies L v = a(new). w is unused.
 // inform: -1 rank decreased, 0 same, 1 increased, 2 unstable,
-// 7 lena too small, 8 jrep not in [0, n-1].
+// 7 lena too small, 8 jrep not in [0, n-1], 12 NaN or Inf (see above;
+// also from every update below).
 void lu8rpc(Index mode1, Index mode2, Index m, Index n, Index jrep, double* v, double* w,
             Index lena, Index* luparm, double* parmlu, double* a, Index* indc, Index* indr,
             Index* p, Index* q, Index* lenc, Index* lenr, Index* locc, Index* locr,

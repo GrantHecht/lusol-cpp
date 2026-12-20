@@ -295,6 +295,7 @@ L970:
   goto L990;
 
 L980:
+  if (inform == 12) goto L990;  // NaN or Inf in the factors (not in the reference)
   inform = 8;
   goto L990;
 
@@ -352,6 +353,19 @@ L990:
 }  // namespace raw
 
 namespace detail {
+
+// Not in the reference: true if a column of the submatrix not yet eliminated
+// (a[locc[j] .. + lenc[j]), empty for lenc[j] = 0) holds a NaN or Inf. lu1fad
+// calls it only when no pivot was found; it is kept out of line, with the cold
+// code, so that the scan adds nothing to lu1fad's main loop.
+LUSOL_COLD static bool active_nonfinite(Index n, const double* __restrict a,
+                                        const Index* __restrict lenc,
+                                        const Index* __restrict locc) {
+  for (Index j = 0; j < n; ++j) {
+    if (!all_finite(&a[locc[j]], lenc[j])) return true;
+  }
+  return false;
+}
 
 // Port of lusol.f90: lu1fad.
 void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
@@ -609,8 +623,9 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
         // No acceptable diagonal pivot: inform = 9, as documented and as in
         // the spars2 branch below. (lusol.f90 exits normally here and
         // lu1fac then reports success or rank deficiency with factors that
-        // do not reproduce A.)
-        if (ibest < 0) goto L985;
+        // do not reproduce A.) Inform 12 instead if the elimination
+        // overflowed (see L966).
+        if (ibest < 0) goto L966;
       }
 
       if (Ltri) {
@@ -644,7 +659,7 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
       } else if (TSP) {
         lu1mSP(m, n, lena, maxmn, Ltol, maxcol, ibest, jbest, mbest, a, indc, q, locc,
                iqloc);
-        if (ibest < 0) goto L985;
+        if (ibest < 0) goto L966;
       }
 
       // See if what's left is as dense as dens2.
@@ -696,6 +711,12 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     // Define a dense matrix  D  of size  nrowd  by  ncold.
     // ===============================================================
   L300:
+    // Not in the reference: a defensive check. If no pivot was found
+    // although entries remain, lusol.f90 would go on with ibest = 0 and
+    // subscript lenr(0). No input is known to reach this (the TPP, TRP and
+    // TCP searches always return a pivot when entries remain, also with a
+    // NaN or Inf among them); it guards the subscripts below.
+    if (ibest < 0) goto L965;
     ncold = lenr[ibest];
     nrowd = lenc[jbest];
     melim = nrowd - 1;
@@ -862,6 +883,13 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
     //      indr[ls] = iqloc[i]    to save parts of  iqloc[*],
     //      iqloc[i] = lsave - ls  to mark the row of D.
     // ===============================================================
+    // Not in the reference: stop if the new row of U, a[lu1..lu1+ncold)
+    // (the pivot first), holds a NaN or Inf (the elimination overflowed). The
+    // same for the new column of L below. Each is checked in one pass after it
+    // is stored, so the loops that store them are as in the reference; no
+    // value of either is used before its check (the loop below only moves
+    // indices).
+    if (!all_finite(&a[lu1], ncold)) goto L960;
     indc[lsave] = ncold;
     if (melim == 0) goto L700;
 
@@ -896,6 +924,8 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
       indr[ls] = iqloc[i];
       iqloc[i] = lsave - ls;
     }
+
+    if (!all_finite(&a[ll1], melim)) goto L960;  // the new column of L
 
     // ===============================================================
     // Do the Gaussian elimination.
@@ -1074,8 +1104,9 @@ L900:
   nrank = min(mrank, nrank);
 
   if (densLU) {
-    lu1ful(m, n, lena, lenD, lu1, TPP, mleft, nleft, nrank, nrowu, lenL, lenU, nsing, keepLU,
-           small, a, &a[lD], indc, indr, p, q, lenc, lenr, locc, ipinv, locr);
+    if (!lu1ful(m, n, lena, lenD, lu1, TPP, mleft, nleft, nrank, nrowu, lenL, lenU, nsing,
+                keepLU, small, a, &a[lD], indc, indr, p, q, lenc, lenr, locc, ipinv, locr))
+      goto L960;  // a NaN or Inf in D (not in the reference)
     // 22 Nov 2000: ipinv, locr are workspace
   }
 
@@ -1104,6 +1135,27 @@ L981:
   // Fatal error with TSP.  Diagonal pivot not found.
 L985:
   inform = 9;
+  goto L990;
+
+  // Not in the reference (defensive, see L300): no pivot found. inform = 12
+  // if the active submatrix holds a NaN or Inf, else the fatal error
+  // inform = 8.
+L965:
+  if (active_nonfinite(n, a, lenc, locc)) goto L960;
+  goto L980;
+
+  // Not in the reference: TSP found no diagonal pivot. If the active
+  // submatrix holds a NaN or Inf, the elimination overflowed and that
+  // value (an Inf above every diagonal of its column, say) can be what
+  // rejected the diagonals: inform = 12. Else inform = 9.
+L966:
+  if (active_nonfinite(n, a, lenc, locc)) goto L960;
+  goto L985;
+
+  // Not in the reference: a NaN or Inf in the factors (the elimination
+  // overflowed); the factorization stops.
+L960:
+  inform = 12;
 
   // Exit.
 L990:
@@ -2566,7 +2618,7 @@ static inline void dense_axpy(Index len, double t, const double* __restrict x,
 // d_ points into a_ (d = a[lD], lD = lu1 - lenD): after D is copied to
 // a[0..lenD-1], the packed L and U can overwrite a[lD..lu1-1], read through d_, so
 // a_ and d_ are not __restrict.
-void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
+bool lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
             Index nleft, Index nrank, Index nrowu, Index& lenL, Index& lenU, Index& nsing,
             bool keepLU, double small, double* a, double* d,
             Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
@@ -2610,11 +2662,18 @@ void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index
   // ------------------------------------------------------------------
   // Call our favorite dense LU factorizer.
   // ------------------------------------------------------------------
+  bool finite = false;
   if (TPP) {
-    lu1DPP(d, mleft, mleft, nleft, small, nsing, ipvt, &q[nrowu - 1]);
+    finite = lu1DPP(d, mleft, mleft, nleft, small, nsing, ipvt, &q[nrowu - 1]);
   } else {
-    lu1DCP(d, mleft, mleft, nleft, small, nsing, ipvt, &q[nrowu - 1]);
+    finite = lu1DCP(d, mleft, mleft, nleft, small, nsing, ipvt, &q[nrowu - 1]);
   }
+
+  // Not in the reference: D now holds the dense L and U. If the dense LU
+  // stopped at a NaN or Inf, or one is left in D (an entry of U that no pivot
+  // search looks at), stop: ipvt may be incomplete, and the packing below
+  // would drop a NaN from L and U as if it were small.
+  if (!finite || !all_finite(d, lenD)) return false;
 
   // ------------------------------------------------------------------
   // Move D to the beginning of A,
@@ -2696,6 +2755,7 @@ void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index
 
     lkk = lkk + mleft + 1;
   }
+  return true;
 }
 
 // Port of lusol.f90: lu1DPP.
@@ -2711,7 +2771,7 @@ void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index
 // permute rows of L.  In contrast, column interchanges are applied
 // directly to the columns of both L and U, and to the column
 // permutation vector q.
-void lu1DPP(double* __restrict a_, Index lda, Index m, Index n, double small, Index& nsing,
+bool lu1DPP(double* __restrict a_, Index lda, Index m, Index n, double small, Index& nsing,
             Index* __restrict ipvt, Index* __restrict q) {
   Dense2 a{a_, lda};
 
@@ -2730,7 +2790,12 @@ L10:
   lencol = m - k;
 
   // Find l, the pivot row.
-  l = jdamax(lencol, &a(k, k), 1) + k;
+  // Not in the reference: jdamax returns -ix - 2 < -1 at a NaN or Inf. The
+  // reference adds k and subscripts the matrix (and later p) with the
+  // result, which can lie outside D; stop instead (see lu1ful).
+  l = jdamax(lencol, &a(k, k), 1);
+  if (l < -1) return false;
+  l = l + k;
   ipvt[k] = l;
 
   if (abs(a(l, k)) <= small) {
@@ -2795,6 +2860,7 @@ L10:
   }
 
   nsing = n - rankU;
+  return true;
 }
 
 // Port of lusol.f90: lu1DCP.
@@ -2810,7 +2876,7 @@ L10:
 // permute rows of L.  In contrast, column interchanges are applied
 // directly to the columns of both L and U, and to the column
 // permutation vector q.
-void lu1DCP(double* __restrict a_, Index lda, Index m, Index n, double small, Index& nsing,
+bool lu1DCP(double* __restrict a_, Index lda, Index m, Index n, double small, Index& nsing,
             Index* __restrict ipvt, Index* __restrict q) {
   Dense2 a{a_, lda};
 
@@ -2837,7 +2903,10 @@ void lu1DCP(double* __restrict a_, Index lda, Index m, Index n, double small, In
 
     for (j = k; j <= jlast; ++j) {
     L10:
-      l = jdamax(lencol, &a(k, j), 1) + k;
+      // Not in the reference: stop at a NaN or Inf, as in lu1DPP.
+      l = jdamax(lencol, &a(k, j), 1);
+      if (l < -1) return false;
+      l = l + k;
       ajmax = abs(a(l, j));
 
       if (ajmax <= small) {
@@ -2931,13 +3000,15 @@ L500:
   }
 
   nsing = n - rankU;
+  return true;
 }
 
 // Port of lusol.f90: jdamax (a private function of the module).
 // Like the BLAS idamax: returns the 0-based index of the first entry of
 // largest magnitude (-1 if n < 1). If a NaN or Inf is met first at index
-// ix, returns -ix - 2 (the reference returns -ix for its 1-based ix), so
-// that a caller adding k addresses the same element as the reference.
+// ix, returns -ix - 2 (the reference returns -ix for its 1-based ix). The
+// reference's callers add k to the result and subscript with it; the port's
+// (lu1DPP, lu1DCP) stop instead.
 Index jdamax(Index n, const double* __restrict x, Index incx) {
   Index i = 0, ix = 0, kmax = 0;
   double dmax = 0, xi = 0;

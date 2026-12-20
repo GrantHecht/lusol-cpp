@@ -23,12 +23,13 @@ using std::min;
 // klast is the last position k such that v[p[k]] was nonzero (-1 if
 // there is none); vnorm
 // is the sum of |v[i]| over those entries.
+// nonfinite is set if one of them is NaN or Inf (not in the reference).
 template <bool kGrow>
 void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indr,
             const Index* __restrict p, Index* __restrict lenr, Index* __restrict locr,
-            Index& inform, Index& klast, double& vnorm, Growth* g) {
+            Index& inform, Index& klast, double& vnorm, bool& nonfinite, Growth* g) {
   (void)n;
 
   Index i = 0, ilast = 0, j = 0, k = 0, leni = 0, l = 0, lr1 = 0, lr2 = 0, minfre = 0;
@@ -48,6 +49,7 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
     i = p[k];
     klast = k;
     vnorm = vnorm + abs(v[i]);
+    if (!is_finite(v[i])) nonfinite = true;  // (a NaN is not skipped above either)
     leni = lenr[i];
 
     // Compress row file if necessary.
@@ -140,13 +142,14 @@ void lu7cyc(Index kfirst, Index klast, Index* __restrict p) {
 //            so nrank + 1 must be the new rank (the new pivot is at
 //            position nrank).
 // inform = 7 if there is insufficient storage.
+// nonfinite is set if a subdiagonal of v is NaN or Inf (not in the reference).
 template <bool kGrow>
 void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
             Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
-            double& diag, Growth* g) {
+            double& diag, bool& nonfinite, Growth* g) {
   (void)n;
   (void)lenU;
   (void)q;
@@ -187,6 +190,7 @@ void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena
     i = p[k];
     vi = abs(v[i]);
     if (vi <= small) continue;
+    if (!is_finite(vi)) nonfinite = true;  // then the multipliers are finite
     l = l - 1;
     a[l] = v[i];
     indc[l] = i;
@@ -272,12 +276,20 @@ L970:
 //        = 7  if there is not enough storage to finish the update.
 //
 // On a successful exit (inform <= 1),  locc[*]  will be -1 (unmarked).
+//
+// nonfinite is set if a multiplier or an entry of a row that was eliminated
+// (row iw, at L600) is NaN or Inf (not in the reference). Every value the
+// sweep computes ends up in row iw (a NaN or Inf is never deleted as small),
+// and row iw passes L600 before each interchange and at the end. Both are
+// checked outside the elimination loops, which stay as in the reference: row
+// iw at L600, the new multipliers (a contiguous range of the L file) at the
+// exit.
 template <bool kGrow>
 void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, Index& lenL, Index& lenU, Index& lrow, double* __restrict a,
             Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
             const Index* __restrict q, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform, double& diag, Growth* g) {
+            Index* __restrict locr, Index& inform, double& diag, bool& nonfinite, Growth* g) {
   bool swappd = false;
   Index ilast = 0, iv = 0, iw = 0, j = 0, jfirst = 0, jlast = 0, jv = 0, k = 0, kbegin = 0;
   Index kstart = 0, kstop = 0, l = 0, ldiag = 0, lenv = 0, lenw = 0, lfirst = 0;
@@ -288,6 +300,7 @@ void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena, Index* __re
   Ltol = parmlu[1];
   small = parmlu[2];
   Uspace = parmlu[5];
+  const Index lenL0 = lenL;  // the multipliers of this call: a[lena - lenL, lena - lenL0)
   kbegin = kfirst;
   swappd = false;
 
@@ -519,6 +532,7 @@ L600:
     j = indr[l];
     locc[j] = -1;
   }
+  if (!all_finite(&a[lw1], lenw)) nonfinite = true;
 
   // Move the diagonal element to the front of row  iw.
   // At this stage,  lenw > 0  and  klast < n.
@@ -558,11 +572,13 @@ L950:
   if (lrow + 1 > limit) {  // lrow + 1 = length of the row file
     lu1rec(m, true, luparm, lrow, ilast, lena, a, indr, lenr, locr);
   }
+  if (!all_finite(&a[lena - lenL], lenL - lenL0)) nonfinite = true;
   return;
 
   // Not enough storage.
 L970:
   inform = 7;
+  if (!all_finite(&a[lena - lenL], lenL - lenL0)) nonfinite = true;
 }
 
 // Port of lusol.f90: lu7rnk.
@@ -732,17 +748,18 @@ L800:
                           double* __restrict, Index&, Index&, Index&, Index,                  \
                           double* __restrict, Index* __restrict, const Index* __restrict,      \
                           Index* __restrict, Index* __restrict, Index&, Index&, double&,       \
-                          Growth*);                                                            \
+                          bool&, Growth*);                                                     \
   template void lu7elm<G>(Index, Index, Index, const double* __restrict, Index,               \
                           Index* __restrict, double* __restrict, Index&, Index, Index&, Index, \
                           double* __restrict, Index* __restrict, Index* __restrict,            \
                           Index* __restrict, const Index* __restrict, Index* __restrict,       \
-                          Index* __restrict, Index* __restrict, Index&, double&, Growth*);     \
+                          Index* __restrict, Index* __restrict, Index&, double&, bool&,        \
+                          Growth*);                                                            \
   template void lu7for<G>(Index, Index, Index, Index, Index, Index* __restrict,               \
                           double* __restrict, Index&, Index&, Index&, double* __restrict,      \
                           Index* __restrict, Index* __restrict, Index* __restrict,             \
                           const Index* __restrict, Index* __restrict, Index* __restrict,       \
-                          Index* __restrict, Index&, double&, Growth*);
+                          Index* __restrict, Index&, double&, bool&, Growth*);
 LUSOL_INSTANTIATE(false)
 LUSOL_INSTANTIATE(true)
 #undef LUSOL_INSTANTIATE

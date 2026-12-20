@@ -184,6 +184,17 @@ Index Factorization::Impl::u_count() const noexcept {
   return u;
 }
 
+bool Factorization::Impl::u_rows_valid() const noexcept {
+  const Index r = luparm[15];
+  if (r < 0 || r > std::min(m, n)) return false;
+  for (Index k = 0; k < r; ++k) {
+    const auto i = static_cast<std::size_t>(p[static_cast<std::size_t>(k)]);
+    if (lenr[i] <= 0 || indr[static_cast<std::size_t>(locr[i])] != q[static_cast<std::size_t>(k)])
+      return false;
+  }
+  return true;
+}
+
 void Factorization::Impl::forget() noexcept {
   state = State::kNone;
   stamp = detail::next_stamp();
@@ -255,6 +266,8 @@ FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fi
         return FactorStatus::kNoDiagonalPivot;
       case 11:
         return FactorStatus::kNonFiniteInput;
+      case 12:
+        return FactorStatus::kNonFiniteFactors;
       default:
         throw std::runtime_error("lusol: factorize: lu1fac failed (inform " +
                                  std::to_string(inform) + ")");
@@ -737,7 +750,7 @@ std::vector<Singularity> Factorization::singularities() const {
     const bool flagged = j >= 0 && s.w[j] <= 0.0;
     if (!beyond && !flagged) continue;
     double d = 0;
-    if (!beyond) d = kept ? std::abs(s.a[s.locr[i]]) : std::abs(s.w[j]);
+    if (!beyond) d = !kept ? std::abs(s.w[j]) : s.lenr[i] > 0 ? std::abs(s.a[s.locr[i]]) : 0.0;
     out.push_back({k, j, i, d});
   }
   return out;
@@ -754,7 +767,8 @@ double Factorization::pivot(Index k) const {
   const Impl& s = *impl_;
   s.require_factors();
   if (k < 0 || k >= s.luparm[15]) bad("pivot: position out of range");
-  return s.a[s.locr[s.p[k]]];
+  const Index i = s.p[k];
+  return s.lenr[i] > 0 ? s.a[s.locr[i]] : 0.0;  // a row with no entries: U_kk = 0 (see u_row)
 }
 
 Index Factorization::l_size() const noexcept {
@@ -777,6 +791,9 @@ URow Factorization::u_row(Index k) const {
   s.require_factors();
   if (k < 0 || k >= s.luparm[15]) bad("u_row: position out of range");
   const Index i = s.p[k];
+  // Defensive: a row of U within the rank without entries (replace_column
+  // returns kRefactorize rather than leave one) is a zero diagonal.
+  if (s.lenr[i] <= 0) return {i, s.q[k], 0.0, {}, {}};
   const Index l = s.locr[i];
   const auto len = static_cast<std::size_t>(s.lenr[i] - 1);
   return {i, s.indr[l], s.a[l], {s.indr.data() + l + 1, len}, {s.a.data() + l + 1, len}};
@@ -863,6 +880,11 @@ UpdateResult Factorization::Impl::update(Call&& call) {
     r.status = UpdateStatus::kOutOfStorage;
     return r;
   }
+  if (inform == 12) {
+    forget();
+    r.status = UpdateStatus::kNonFiniteFactors;
+    return r;
+  }
   if (inform < -1 || inform > 2) {
     forget();
     throw std::runtime_error("lusol: update failed (inform " + std::to_string(inform) + ")");
@@ -904,6 +926,28 @@ UpdateResult non_finite() {
   g.lena, s.luparm.data(), s.parmlu.data(), g.a, g.indc, g.indr, s.p.data(), s.q.data(),     \
       s.lenc.data(), s.lenr.data(), s.locc.data(), s.locr.data()
 
+// lu8rpc (LUSOL, and the port unchanged) can lose the pivot structure of U
+// when the rank before the update is below min(m, n): lu7elm then adds a row
+// whose only entry lies in column jrep, and the cyclic permutation pairs it
+// with another column. At full rank this cannot happen: with rank m (m <= n)
+// lu7elm is not called (no rows beyond the rank); with rank n < m the new row
+// ends in position n-1 together with column jrep (the port's correction of
+// lu8rpc's q permutation), and the row left in position n is eliminated
+// completely by lu7for and removed by lu7rnk. So the check below runs only on
+// factors that were rank-deficient, and costs one comparison otherwise.
+UpdateResult Factorization::Impl::guard_replace(UpdateResult r,
+                                                bool rank_deficient_before) noexcept {
+  if (!rank_deficient_before) return r;
+  if (r.status != UpdateStatus::kOk && r.status != UpdateStatus::kSingular &&
+      r.status != UpdateStatus::kUnstable)
+    return r;
+  if (u_rows_valid()) return r;
+  forget();
+  UpdateResult out;
+  out.status = UpdateStatus::kRefactorize;
+  return out;
+}
+
 UpdateResult Factorization::replace_column(Index j, std::span<const double> col) {
   Impl& s = *impl_;
   s.require_factors();
@@ -911,10 +955,13 @@ UpdateResult Factorization::replace_column(Index j, std::span<const double> col)
   check_size(col.size(), s.m, "replace_column: column");
   s.reject_own(col.data(), col.size_bytes(), "replace_column: column");
   if (!copy_if_finite(col, s.ws1.data())) return non_finite();
-  return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
-    detail::lu8rpc_t<true>(1, 1, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
-                           diag, vnorm, &g);
-  });
+  const bool deficient = s.luparm[15] < std::min(s.m, s.n);
+  const UpdateResult r =
+      s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
+        detail::lu8rpc_t<true>(1, 1, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
+                               diag, vnorm, &g);
+      });
+  return s.guard_replace(r, deficient);
 }
 
 UpdateResult Factorization::replace_column(Index j, const LSolvedColumn& spike) {
@@ -923,10 +970,13 @@ UpdateResult Factorization::replace_column(Index j, const LSolvedColumn& spike) 
   if (j < 0 || j >= s.n) bad("replace_column: column out of range");
   check_spike(spike, s.stamp, s.m, "replace_column");
   if (!copy_if_finite(spike.values(), s.ws1.data())) return non_finite();
-  return s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
-    detail::lu8rpc_t<true>(1, 2, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
-                           diag, vnorm, &g);
-  });
+  const bool deficient = s.luparm[15] < std::min(s.m, s.n);
+  const UpdateResult r =
+      s.update([&](detail::Growth& g, Index& inform, double& diag, double& vnorm) {
+        detail::lu8rpc_t<true>(1, 2, s.m, s.n, j, s.ws1.data(), s.ws2.data(), LUSOL_STATE, inform,
+                               diag, vnorm, &g);
+      });
+  return s.guard_replace(r, deficient);
 }
 
 UpdateResult Factorization::add_column(std::span<const double> col) {

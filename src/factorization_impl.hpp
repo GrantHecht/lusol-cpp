@@ -57,6 +57,11 @@ struct Factorization::Impl {
   void reject_own_csc(const CscView<I>& a) const;
   Index u_count() const noexcept;  // entries of U, counted (rows of the rank's pivots)
   bool full_rank() const noexcept;
+  // Every row of U within the rank holds entries and stores its diagonal first,
+  // in its pivot column: lenr[p[k]] > 0 and indr[locr[p[k]]] == q[k], k < rank.
+  bool u_rows_valid() const noexcept;
+  // replace_column's check after the update (see the header, kRefactorize).
+  UpdateResult guard_replace(UpdateResult r, bool rank_deficient_before) noexcept;
   void require_order() const;
   void require_factors() const;
   void require_fresh() const;  // a factorization and no update since

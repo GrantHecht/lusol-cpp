@@ -94,6 +94,7 @@ void lu8adr_t(Index m, Index n, double* __restrict w, Index lena, Index* __restr
   Index ilast = 0, j = 0, k = 0, kfirst = -1, lenl = 0, lenu = 0, lenw = 0, lrow = 0;
   Index minfre = 0, nfree = 0, nrank = 0, nrank1 = 0;
   double small = 0;
+  bool nonfinite = false;  // (not in the reference: see inform 12)
 
   nrank = luparm[15];
   lenl = luparm[22];
@@ -133,6 +134,7 @@ L100:
   for (k = n - 1; k >= 0; --k) {
     j = iq[k];
     if (abs(w[j]) <= small) continue;  // go to 120
+    if (!is_finite(w[j])) nonfinite = true;
     kfirst = k;
     lrow = lrow + 1;
     a[lrow] = w[j];
@@ -154,7 +156,7 @@ L100:
     // Perform a forward sweep to eliminate subdiagonal elements.
     if (kfirst <= nrank1) {
       detail::lu7for<kGrow>(m, n, kfirst, nrank1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                            indr, ip, iq, lenr, locc, locr, inform, diag, g);
+                            indr, ip, iq, lenr, locc, locr, inform, diag, nonfinite, g);
       reload_storage<kGrow>(g, a, indc, indr, lena);
       if (inform == 7) goto L970;
     }
@@ -184,6 +186,7 @@ L970:
 
   // Exit.
 L990:
+  if (nonfinite) inform = 12;
   luparm[9] = inform;
   luparm[14] = luparm[14] + 1;
   luparm[15] = nrank;
@@ -225,6 +228,7 @@ void lu8dlc_t(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm
   Index i = 0, j = 0, k = 0, kdel = 0, l = 0, lenl = 0, lenu = 0, lr1 = 0, lr2 = 0;
   Index lrow = 0, n1 = 0, nrank = 0;
   double diag = 0;
+  bool nonfinite = false;  // (not in the reference: see inform 12)
 
   nrank = luparm[15];
   lenl = luparm[22];
@@ -272,7 +276,7 @@ void lu8dlc_t(Index m, Index n, Index jdel, Index lena, Index* __restrict luparm
   }
 
   detail::lu7for<kGrow>(m, n1, kdel, nrank - 1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                        indr, ip, iq, lenr, locc, locr, inform, diag, g);
+                        indr, ip, iq, lenr, locc, locr, inform, diag, nonfinite, g);
   reload_storage<kGrow>(g, a, indc, indr, lena);
   if (inform == 7) goto L970;
 
@@ -292,6 +296,7 @@ L980:
 
   // Exit.
 L990:
+  if (nonfinite) inform = 12;
   luparm[9] = inform;
   luparm[14] = luparm[14] + 1;
   luparm[15] = nrank;
@@ -465,6 +470,7 @@ void lu8mod_t(Index mode, Index m, Index n, double beta, double* __restrict v, d
   // so the test "the row's first entry is column jrep" never holds.
   Index jrep = -1;
   double cv = 0, diag = 0, small = 0, utol1 = 0, wmult = 0;
+  bool nonfinite = false;  // (not in the reference: see inform 12)
 
   nrank = luparm[15];
   lenl = luparm[22];
@@ -483,10 +489,12 @@ void lu8mod_t(Index mode, Index m, Index n, double beta, double* __restrict v, d
   // ------------------------------------------------------------------
   // Find the first nonzero in  w  (in pivotal column order).
   // ------------------------------------------------------------------
+  // (Not in the reference: a NaN, which the test skips, is noted.)
   for (k = 0; k < n; ++k) {
     kfirst = k;
     j = iq[k];
     if (abs(w[j]) > small) goto L120;
+    if (std::isnan(w[j])) nonfinite = true;
   }
   goto L900;
 
@@ -498,7 +506,7 @@ L120:
     jelm = -1;
 
     detail::lu7elm<kGrow>(m, n, jelm, v, lena, luparm, parmlu, lenl, lenu, lrow, nrank, a, indc,
-                          indr, ip, iq, lenr, locc, locr, inform, diag, g);
+                          indr, ip, iq, lenr, locc, locr, inform, diag, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
 
@@ -508,10 +516,12 @@ L120:
   // ------------------------------------------------------------------
   // Find the last nonzero in  v  (in pivotal row order).
   // ------------------------------------------------------------------
+  // (Not in the reference: a NaN, which the test skips, is noted.)
   for (k = nrank - 1; k >= 0; --k) {
     klast = k;
     i = ip[k];
     if (abs(v[i]) > small) goto L220;
+    if (std::isnan(v[i])) nonfinite = true;
   }
   goto L900;
 
@@ -526,7 +536,7 @@ L120:
 L220:
   if (kfirst + 1 < klast) {
     detail::lu7bak<kGrow>(m, n, kfirst, klast, v, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                          indr, ip, iq, lenr, locc, locr, inform, g);
+                          indr, ip, iq, lenr, locc, locr, inform, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform != 0) goto L970;
   }
@@ -628,7 +638,7 @@ L310:
   L420:
     wmult = beta * cv;
     detail::lu7asv(m, n, iv, lenw, lw1, lw2, k, wmult, lena, luparm, parmlu, lenu, lrow, a,
-                   indc, indr, lenr, locc, locr);
+                   indc, indr, lenr, locc, locr, nonfinite);
   }
 
   // ------------------------------------------------------------------
@@ -669,7 +679,7 @@ L310:
     marker = m;  // no position k < m
     wmult = beta * v[iw];
     detail::lu7asv(m, n, iw, lenw, lw1, lw2, marker, wmult, lena, luparm, parmlu, lenu, lrow,
-                   a, indc, indr, lenr, locc, locr);
+                   a, indc, indr, lenr, locc, locr, nonfinite);
   }
 
   // ------------------------------------------------------------------
@@ -687,7 +697,7 @@ L310:
     if (klast < nrank - 1) goto L900;
   } else {
     detail::lu7for<kGrow>(m, n, kfirst, klast, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                          indr, ip, iq, lenr, locc, locr, inform, diag, g);
+                          indr, ip, iq, lenr, locc, locr, inform, diag, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
   }
@@ -720,7 +730,7 @@ L310:
       detail::lu7cyc(klast, n - 1, iq);
 
       detail::lu7for<kGrow>(m, n, klast, nrank - 1, lena, luparm, parmlu, lenl, lenu, lrow, a, indc,
-                            indr, ip, iq, lenr, locc, locr, inform, diag, g);
+                            indr, ip, iq, lenr, locc, locr, inform, diag, nonfinite, g);
       reload_storage<kGrow>(g, a, indc, indr, lena);
       if (inform == 7) goto L970;
     }
@@ -751,6 +761,7 @@ L970:
 
   // Exit.
 L990:
+  if (nonfinite) inform = 12;
   luparm[9] = inform;
   luparm[14] = luparm[14] + 1;
   luparm[15] = nrank;
