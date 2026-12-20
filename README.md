@@ -69,7 +69,8 @@ The header `include/lusol/lusol.hpp` documents every member. In short:
   from triplets. Statuses: `kOk`, `kSingular` (factors usable;
   `singularities()` lists the dependent columns with the row each would
   pair with, for a slack repair), `kNonFiniteInput`, `kNoDiagonalPivot`
-  (symmetric pivoting), `kOutOfStorage` (only with a storage limit).
+  (symmetric pivoting), `kOutOfStorage` (only with a storage limit),
+  `kNonFiniteFactors` (finite input whose elimination overflows).
 * **Solve** with `A`, `A'`, `L`, `L'`, `U`, `U'`; multiply by the same. The
   solves report the residual of a singular system (`SolveInfo::residual`).
   The `const` overloads take a `lusol::SolveWorkspace` and may run from
@@ -78,7 +79,11 @@ The header `include/lusol/lusol.hpp` documents every member. In short:
   a rank-one change `A + beta v w'`. Column updates and rank-one changes
   also take the column already solved with `L` (`lusol::LSolvedColumn`),
   as an FTRAN computes it; the object rejects one computed with other
-  factors.
+  factors. An update whose arithmetic overflows returns
+  `UpdateStatus::kNonFiniteFactors` and, as on `kOutOfStorage`, leaves the
+  object without factors. A column replacement on rank-deficient factors
+  that LUSOL cannot carry out correctly returns `UpdateStatus::kRefactorize`,
+  also without factors (see [Differences from LUSOL](#differences-from-lusol)).
 * **Read** the factors: pivot orders, entries of `L`, rows of `U`,
   statistics.
 
@@ -151,10 +156,39 @@ one, and has a regression test in `tests/test_lusol.cpp`.
   Errors that LUSOL reports through `inform` are still reported through
   `inform`.
 * `lu1fac` returns `inform = 11` (a code LUSOL does not use) when an entry
-  `a[l]`, `l < nelem`, is NaN or Inf, before touching the entries. This
-  checks the input only: finite entries whose elimination overflows are not
-  detected, and `lu1fac` can then return `inform = 0` or `1` with Inf or NaN
-  in the factors (`parmlu[11]`, `Umax`, is then Inf).
+  `a[l]`, `l < nelem`, is NaN or Inf, before touching the entries.
+* `lu1fac` and every update return `inform = 12` (a code LUSOL does not use)
+  when the input is finite but a NaN or Inf arises in the factors: the
+  elimination or the update overflowed (entries near the largest double).
+  The factors are then unusable, as after `inform = 7`. LUSOL returns
+  `inform = 0` or `1` there (`-1` to `2` from an update) with the Inf or NaN
+  in `L` or `U`, which later solves and updates spread (a singular status
+  can stem from an overflow, and an update can report success with a NaN in
+  `U`). When one reaches the dense LU (`lu1DPP`, `lu1DCP`), `jdamax` returns
+  a negative index and the reference indexes the dense matrix, and then
+  `lu1ful` and `lu1fac` other arrays, outside their bounds; the port stops
+  there instead. Example: `A = [M M; M -M]` with `M = 1e308` is
+  nonsingular, but `U(1,1) = -M - M` overflows to `-Inf`. With partial
+  pivoting the reference returns `inform = 1` (rank 2, one column flagged
+  as dependent) with the `-Inf` in `U`; the port returns `inform = 12`.
+  With symmetric pivoting (TSP), an overflowed entry left among the entries
+  not yet eliminated can be what rejects every remaining diagonal; the port
+  then returns 12 rather than 9 ("no diagonal pivot"). The factorization
+  checks the rows of `U` and columns of `L` as it stores them, and the dense
+  block once more after its LU; the updates check each row of `U` they
+  change once after its elimination, and the new entries of `L` once at the
+  end, outside the elimination loops. The arithmetic is unchanged: where no
+  NaN or Inf arises, the results are bitwise the reference's. As a defence,
+  `lu1fad` also stops if its pivot search finds no pivot while entries
+  remain (the reference would then subscript with 0): 12 if a NaN or Inf is
+  among them, else 8. No input is known to reach that path.
+* Solves and products do not check for overflow, in the reference or in
+  the port: with finite factors and a finite right-hand side, a solve can
+  still overflow and return Inf or NaN with no status. Example: with
+  `A = diag(1e-10, 1)` and `b = (1e300, 1e308)`, `solve` returns
+  `x = (Inf, 1e308)` and `SolveInfo::residual` 0. This is a documented
+  limitation: check the result where the data can come close to the
+  overflow threshold.
 * On the internal "fatal error" path of `lu7rnk`, the reference's f90 version
   stops the program; the port returns `inform = 1`, as the reference's f77
   version of the same routine does.
@@ -275,6 +309,33 @@ one, and has a regression test in `tests/test_lusol.cpp`.
     `solve_zero_tolerance = drop_tolerance` for LUSOL's behaviour; the result
     is then bitwise that of `lu6sol`. Factorizations and updates use
     `drop_tolerance` as LUSOL does.
+  * `inform = 12` is reported as `FactorStatus::kNonFiniteFactors` and
+    `UpdateStatus::kNonFiniteFactors`; the object then holds no factors and
+    no pivot order (solves, views and updates throw `std::logic_error` until
+    the next successful `factorize`). Scale the matrix so that its entries
+    are far from the overflow threshold.
+  * **`replace_column` on rank-deficient factors** (`lu8rpc`,
+    `lusol.f90:6399-6463`). When the replaced column `jrep` is a pivot column
+    and the new column has a significant part in the rows beyond the rank,
+    `lu7elm` makes a new row of `U` whose only entry lies in column `jrep` and
+    raises `nrank`; the cyclic permutation that follows pairs that row with
+    another column, in which it has no entry. `U` is then no longer triangular
+    in the pivot order: LUSOL continues with a rank that can be too high and
+    with solves that are wrong while reporting no residual, and later updates
+    can leave a row of `U` within the rank without entries. Example:
+    `A = [1 0; 0 0]`, column 0 replaced by `(1, 1)`: LUSOL returns
+    `inform = 1` (rank 2) for `[1 0; 1 0]`, and solving with `b = (1, 2)`
+    gives `x = (1, 2)` with residual 0. The routines (`lusol::raw::lu8rpc`)
+    are unchanged and reproduce this bitwise. The class checks the result
+    when the rank before the update was below `min(rows, cols)`: every row
+    of `U` within the rank must store its diagonal first, in its pivot
+    column. If not, `replace_column` returns `UpdateStatus::kRefactorize`
+    and the object holds no factors (as on `kNonFiniteFactors`): factorize
+    the new matrix. At full rank this cannot occur (with rank `m <= n`,
+    `lu7elm` is not called; with rank `n < m`, the new row ends in the pivot
+    position of column `jrep` and the remaining row is eliminated and
+    removed), and the check is skipped. A correction of `lu8rpc` itself is
+    future work.
   * `FactorStatus::kOk` means the rank equals `min(rows, cols)` and no column
     within the rank is flagged. `lu1fac` returns `inform = 1` for every wide
     matrix (`m < n`), also at full row rank; the class reports that case as
@@ -406,6 +467,12 @@ C++ interface) are complete.**
   `U` held entries in column `jrep`.
 * The repository's tests pass, also under AddressSanitizer and
   UndefinedBehaviorSanitizer, and the comparison runs are clean under both.
+  `tests/test_nonfinite.cpp` covers matrices whose elimination overflows:
+  the inputs on which the reference returns a singular or successful status
+  with Inf or NaN in the factors or indexes outside its arrays, and a seeded
+  randomized test of factorizations and updates with entries near the
+  overflow threshold (`lusol_nonfinite_tests random <seed>...` runs it
+  longer).
 * Speed: see [Performance](#performance).
 
 ## Performance
