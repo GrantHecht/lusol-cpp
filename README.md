@@ -543,6 +543,45 @@ pivoting: 7.8e-07 after the factorization and 7.1e-07 after the updates
 factors and solves bit for bit, so these come from the matrices and the
 pivoting rule, not from the port.
 
+## Release notes
+
+### 0.3.0
+
+NaN and Inf that arise inside a factorization or an update from finite data
+(overflow near the largest double), and `replace_column` on rank-deficient
+factors.
+
+* **New enumerators** (appended; the values of the existing ones are
+  unchanged): `FactorStatus::kNonFiniteFactors`,
+  `UpdateStatus::kNonFiniteFactors` and `UpdateStatus::kRefactorize`. Code
+  that switches over these enums without a default and builds with
+  `-Werror=switch` (or treats `-Wswitch` as an error) must add the cases.
+  After each of them the object holds no factors (as after `kOutOfStorage`):
+  factorize again, scaled if the entries are near the overflow threshold for
+  the first two.
+* **The routines** (`lusol::raw`): `lu1fac` and every update return
+  `inform = 12` (a code LUSOL does not use) when the data is finite but a
+  NaN or Inf arises in `L` or `U`. Before, they returned what LUSOL
+  returns there (`0` or `1`, `-1` to `2` from an update) with the NaN or Inf
+  in the factors, and when one reached the dense LU they indexed outside
+  their arrays. With symmetric pivoting `lu1fac` returns 12 rather
+  than 9 when an overflowed value is left among the entries not yet
+  eliminated. Where no NaN or Inf arises, factors, statuses and statistics
+  are bitwise as before (and as the reference's).
+* **Accessors**: `u_row(k)` and `pivot(k)` for a row of `U` within the rank
+  that holds no entries return diagonal 0, empty spans and
+  `column = column_order()[k]` (before: a span of about 2^64 elements). Only
+  the reference's `lu8rpc` on rank-deficient factors leaves such rows; with
+  `kRefactorize` the class no longer reaches them.
+* **Deliberate divergences from the reference** (see
+  [Differences from LUSOL](#differences-from-lusol)): `inform = 12` where the
+  reference continues with a NaN or Inf in the factors or indexes outside
+  its arrays; `replace_column` returns `kRefactorize` where the reference's
+  `lu8rpc` leaves `U` not triangular in the pivot order (the routine
+  `lusol::raw::lu8rpc` itself is unchanged and reproduces the reference).
+* Solves and products still do not report overflow (a documented
+  limitation, see [Interface](#interface)).
+
 ## License
 
 Like LUSOL, lusol-cpp is available under the MIT license or the BSD license, at

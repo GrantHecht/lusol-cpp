@@ -39,7 +39,7 @@ namespace lusol {
 
 // The version of this library (as in CMake's project version).
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 2;
+inline constexpr int kVersionMinor = 3;
 inline constexpr int kVersionPatch = 0;
 
 // Index types accepted in input views. Entries are copied into the 64-bit
