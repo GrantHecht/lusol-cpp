@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1482,7 +1483,7 @@ Dense dense(const Matrix& A) {
 // multiply out to the explicitly updated matrix; rank() and the statuses agree
 // with a fresh factorization's revealed rank where it is clear-cut.
 void test_update_semantics() {
-  Index steps = 0;
+  Index steps = 0, refactorized = 0;
   double worst = 0;
   for (int run = 0; run < 60; ++run) {
     const Index m = irand(3, 25), n = irand(3, 25);
@@ -1493,6 +1494,7 @@ void test_update_semantics() {
     for (int t = 0; t < 60; ++t) {
       const Step st = random_step(f.rows(), f.cols(), 40);
       const Index fm = f.rows(), fn = f.cols();
+      const bool deficient = f.rank() < std::min(fm, fn);
       const lusol::UpdateResult r = apply(f, st);
       ++steps;
       check(r.status != lusol::UpdateStatus::kOutOfStorage, "update has storage");
@@ -1529,6 +1531,13 @@ void test_update_semantics() {
           D = E;
         }
       }
+      if (r.status == lusol::UpdateStatus::kRefactorize) {
+        // Only replace_column on rank-deficient factors; the caller factorizes D.
+        check(st.kind <= 1 && deficient && !f.has_factors(),
+              "kRefactorize: replace_column on rank-deficient factors, no factors left");
+        ++refactorized;
+        if (f.factorize(D.matrix().csc()) == lusol::FactorStatus::kOutOfStorage) break;
+      }
       check(f.rows() == D.m && f.cols() == D.n, "dimensions follow the update");
       // Factors times a random x equal D x.
       std::vector<double> x(static_cast<std::size_t>(D.n)), y(static_cast<std::size_t>(D.m)),
@@ -1548,10 +1557,11 @@ void test_update_semantics() {
                 std::to_string(t) + " " + kKind[st.kind] + ")");
       // Status and rank.
       const Index full = std::min(f.rows(), f.cols());
+      check(f.rank() <= full, "rank() <= min(rows, cols)");
+      if (r.status == lusol::UpdateStatus::kRefactorize) continue;  // factorized afresh
       check((r.status == lusol::UpdateStatus::kSingular) == (f.rank() < full) ||
                 r.status == lusol::UpdateStatus::kUnstable,
             "kSingular exactly when rank() < min(rows, cols)");
-      check(f.rank() <= full, "rank() <= min(rows, cols)");
       // R6: rank and orders stay current; singularities() and column_u_max() throw.
       check_throws<std::logic_error>([&] { (void)f.singularities(); },
                                      "singularities() throws after an update");
@@ -1562,8 +1572,9 @@ void test_update_semantics() {
             "orders follow the dimensions");
     }
   }
-  std::printf("update semantics: %ld steps, worst relative product error %.3g\n",
-              static_cast<long>(steps), worst);
+  std::printf("update semantics: %ld steps (%ld kRefactorize, factorized afresh), worst relative "
+              "product error %.3g\n",
+              static_cast<long>(steps), static_cast<long>(refactorized), worst);
 }
 
 // The review's counterexamples for updates.
@@ -2111,7 +2122,8 @@ void test_fill_advice_counts_u() {
     std::vector<double> c(20, 0.0);
     c[static_cast<std::size_t>(irand(0, 19))] = 1.0;
     c[static_cast<std::size_t>(irand(0, 19))] = 0.5;
-    if (g.replace_column(irand(0, 19), c).status == lusol::UpdateStatus::kOutOfStorage) break;
+    const lusol::UpdateStatus us = g.replace_column(irand(0, 19), c).status;
+    if (us == lusol::UpdateStatus::kOutOfStorage || us == lusol::UpdateStatus::kRefactorize) break;
     const lusol::Statistics s = g.statistics();
     check(g.refactorization_advice().has(R::kFill) == (s.l_nonzeros + s.u_nonzeros > fill0),
           "kFill iff the counted fill exceeds the ratio");
@@ -2257,6 +2269,79 @@ void test_negative_workspace() {
   check(zero.size() == 0, "SolveWorkspace(0)");
 }
 
+// replace_column on rank-deficient factors where LUSOL's lu8rpc loses the pivot
+// structure of U (README, Differences from LUSOL): kRefactorize, no factors.
+void test_replace_column_refactorize() {
+  Matrix A;  // [1 0; 0 0]: rank 1
+  A.m = A.n = 2;
+  A.add(0, 0, 1.0);
+  A.finish();
+  for (int form = 0; form < 3; ++form) {
+    // 0: column 0 := (1, 1) (LUSOL: rank 2 for [1 0; 1 0]); 1: the same as an
+    // L-solved column; 2: column 0 := (0, 1) (LUSOL: rank 1, row paired with
+    // the wrong column).
+    const std::vector<double> col = form == 2 ? std::vector<double>{0.0, 1.0}
+                                              : std::vector<double>{1.0, 1.0};
+    const std::string what = "replace_column refactorize form " + std::to_string(form);
+    lusol::Factorization f;
+    check(f.factorize(A.csc()) == lusol::FactorStatus::kSingular && f.rank() == 1,
+          what + ": [1 0; 0 0] is singular, rank 1");
+    lusol::UpdateResult r;
+    if (form == 1) {
+      lusol::LSolvedColumn spike;
+      f.solve_l(col, spike);
+      r = f.replace_column(0, spike);
+    } else {
+      r = f.replace_column(0, col);
+    }
+    check(r.status == lusol::UpdateStatus::kRefactorize && r.rank_change == 0 && r.diagonal == 0 &&
+              r.norm == 0,
+          what + ": kRefactorize");
+    check(!f.has_factors() && !f.has_pivot_order() && f.rank() == 0 && f.row_order().empty(),
+          what + ": no factors after kRefactorize");
+    check_throws<std::logic_error>([&] { (void)f.delete_column(0); }, what + ": updates throw");
+    std::vector<double> b{1.0, 2.0}, x(2);
+    check_throws<std::logic_error>([&] { (void)f.solve(b, x); }, what + ": solves throw");
+    Matrix B;  // the new matrix, factorized again
+    B.m = B.n = 2;
+    for (Index i = 0; i < 2; ++i)
+      if (col[static_cast<std::size_t>(i)] != 0.0) B.add(i, 0, col[static_cast<std::size_t>(i)]);
+    B.finish();
+    check(f.factorize(B.csc()) == lusol::FactorStatus::kSingular && f.rank() == 1,
+          what + ": the new matrix factorizes, rank 1");
+  }
+  {  // full rank: the check is skipped, and the update is LUSOL's
+    Matrix I;
+    I.m = I.n = 2;
+    I.add(0, 0, 1.0);
+    I.add(1, 1, 1.0);
+    I.finish();
+    lusol::Factorization f;
+    (void)f.factorize(I.csc());
+    const lusol::UpdateResult r = f.replace_column(0, std::vector<double>{1.0, 1.0});
+    check(r.status == lusol::UpdateStatus::kOk && f.rank() == 2 && f.has_factors(),
+          "replace_column at full rank: kOk");
+  }
+  {  // defensive views: a row of U within the rank without entries (made by hand)
+    Matrix I;
+    I.m = I.n = 2;
+    I.add(0, 0, 2.0);
+    I.add(1, 1, 3.0);
+    I.finish();
+    lusol::Factorization f;
+    (void)f.factorize(I.csc());
+    using Impl = std::remove_cvref_t<decltype(lusol::detail::FactorizationAccess::impl(f))>;
+    auto& s = const_cast<Impl&>(lusol::detail::FactorizationAccess::impl(f));
+    s.lenr[static_cast<std::size_t>(s.p[0])] = 0;
+    const lusol::URow u = f.u_row(0);
+    check(u.row == f.row_order()[0] && u.column == f.column_order()[0] && u.diagonal == 0.0 &&
+              u.columns.empty() && u.values.empty() && f.pivot(0) == 0.0,
+          "u_row of a row without entries: zero diagonal in column_order()[0], empty spans");
+    for (const lusol::Singularity& x : f.singularities())
+      check(x.diagonal == 0.0 || x.position != 0, "singularities() of a row without entries");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2293,6 +2378,7 @@ int main(int argc, char** argv) {
   test_factorize_failure_states();
   test_option_timing();
   test_negative_workspace();
+  test_replace_column_refactorize();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
