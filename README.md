@@ -523,6 +523,39 @@ code vary by several percent on this machine (a comparison of two builds of
 identical code gave 0.97 to 0.99 for updates and 0.90 to 0.95 for solves at
 order 10000), so differences of a few percent are not significant.
 
+Cost of the checks for NaN and Inf in the factors (this version against the
+one before them): the same 38 cases were timed for both versions, with both
+compilers, one run at a time on an otherwise idle machine (minimum of 7
+repetitions per case and routine). Each version was built as three copies
+under different file names and environment sizes, because the same binary
+runs up to about 10 % differently in the update phase depending on where the
+operating system and linker place it; the ratios (this version / the version
+before) are averaged over the three placements. With GCC the geometric means
+over the 38 cases are 1.003 (factorize), 1.002 (solve) and 1.001 (update),
+every case between 0.976 and 1.042. With Clang they are 1.017 (factorize,
+cases 0.952 to 1.067), 1.018 (solve, 0.986 to 1.069) and 1.004 (update, 0.971
+to 1.037); the largest Clang factorization ratios, 1.05 to 1.07, are on the
+LP bases of order 50000. The solve routines are not changed by these checks,
+so the Clang solve difference cannot come from the work done; code
+placement is the likely cause. User-space instruction counts (Clang builds, six cases, both
+pivoting rules, counted per routine) say the same: the solve routine executes
+exactly the same number of instructions in the two versions (ratio 1.0000 in
+all 12 runs), the update routine within 1.0004 of it (0.9997 to 1.0004), and
+the factorization routine between 0.999 and 1.029 (LP bases of order 50000,
+threshold partial pivoting 1.0001 to 1.0003 and rook pivoting 1.016; the
+heavy-fill matrix 1.012 and 1.003; `memplus` 1.029 and 1.004; an LP basis of
+order 10000 0.999 and 1.014), with conditional branches within 1.007. The
+instruction counts show a real but small extra cost in the factorization,
+about 1.6 % at most on the largest cases, and 3 % on one small one, from the
+added tests. They do not explain the 5 to 7 % Clang wall-clock differences on
+the order 50000 bases: with threshold partial pivoting the instruction count
+is unchanged there, and with rook pivoting it is 1.6 % higher; so most of
+those differences are not shown to come from the added work. The cost of the added tests in the
+factorization is not attributable to a single test: removing the check of
+each multiplier of L recovered about half of the extra instructions on the
+order 50000 bases, and removing every added check in the main elimination
+loop did not recover them on that case.
+
 The class `lusol::Factorization` adds checks of its own (sizes, finiteness
 of the input, overlap of vectors). Against the routines it calls, in the same
 process on the same inputs, the ratio class time / routine time was measured
