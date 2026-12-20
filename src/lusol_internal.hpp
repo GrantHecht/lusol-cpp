@@ -25,11 +25,25 @@
 #include "lusol/routines.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace lusol::detail {
 
 inline constexpr double kZero = 0.0;
 inline constexpr double kOne = 1.0;
+
+// False for NaN and +-Inf (the test jdamax makes).
+inline bool is_finite(double x) noexcept {
+  return std::abs(x) <= std::numeric_limits<double>::max();
+}
+
+// True if x[0..len) holds no NaN or Inf (len <= 0: true). Branch-free, so
+// that the compilers vectorize it.
+inline bool all_finite(const double* __restrict x, Index len) noexcept {
+  bool ok = true;
+  for (Index l = 0; l < len; ++l) ok &= is_finite(x[l]);
+  return ok;
+}
 
 // Placed before a loop over one row of U (typically one to a few entries):
 // keeps Clang from unrolling it. The library is built with -ffp-contract=off,
@@ -140,6 +154,13 @@ inline void reload_storage(const Growth* g, PA& a, PC& indc, PR& indr, Index& le
 }
 
 // Declarations of the internal routines (definitions in lusol1/6/7/7b.cpp).
+//
+// nonfinite (lu1ful, lu1DPP, lu1DCP and the update utilities lu7add, lu7elm,
+// lu7for, lu7asv, lu7bak): not in the reference. Set to true (never reset)
+// when a NaN or Inf is found among the values the routine stores in L or U, or
+// in the dense matrix it factorizes. lu1DPP and lu1DCP stop at once (their
+// pivot search cannot continue); the update utilities finish as in LUSOL, and
+// the lu8 routines then return inform 12. See README, Differences from LUSOL.
 
 void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
@@ -250,13 +271,14 @@ void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index
             bool keepLU, double small, double* a, double* d,
             Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
             Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
-            Index* __restrict locc, Index* __restrict ipinv, Index* __restrict ipvt);
+            Index* __restrict locc, Index* __restrict ipinv, Index* __restrict ipvt,
+            bool& nonfinite);
 
 void lu1DPP(double* __restrict a, Index lda, Index m, Index n, double small, Index& nsing,
-            Index* __restrict ipvt, Index* __restrict q);
+            Index* __restrict ipvt, Index* __restrict q, bool& nonfinite);
 
 void lu1DCP(double* __restrict a, Index lda, Index m, Index n, double small, Index& nsing,
-            Index* __restrict ipvt, Index* __restrict q);
+            Index* __restrict ipvt, Index* __restrict q, bool& nonfinite);
 
 Index jdamax(Index n, const double* __restrict x, Index incx);
 
@@ -318,7 +340,7 @@ void lu7add(Index m, Index n, Index jadd, double* __restrict v, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indr,
             const Index* __restrict p, Index* __restrict lenr, Index* __restrict locr,
-            Index& inform, Index& klast, double& vnorm, Growth* g);
+            Index& inform, Index& klast, double& vnorm, bool& nonfinite, Growth* g);
 
 void lu7cyc(Index kfirst, Index klast, Index* __restrict p);
 
@@ -328,14 +350,14 @@ void lu7elm(Index m, Index n, Index jelm, const double* __restrict v, Index lena
             Index& lrow, Index nrank, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict p, const Index* __restrict q,
             Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
-            double& diag, Growth* g);
+            double& diag, bool& nonfinite, Growth* g);
 
 template <bool kGrow>
 void lu7for(Index m, Index n, Index kfirst, Index klast, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, Index& lenL, Index& lenU, Index& lrow, double* __restrict a,
             Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
             const Index* __restrict q, Index* __restrict lenr, Index* __restrict locc,
-            Index* __restrict locr, Index& inform, double& diag, Growth* g);
+            Index* __restrict locr, Index& inform, double& diag, bool& nonfinite, Growth* g);
 
 void lu7rnk(Index m, Index n, Index jsing, Index lena, double* __restrict parmlu,
             Index& lenL, Index& lenU, Index& lrow, Index& nrank, double* __restrict a,
@@ -354,14 +376,15 @@ void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index 
             double wmult, Index lena, Index* __restrict luparm, double* __restrict parmlu,
             Index& lenU, Index& lrow, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict lenr, const Index* __restrict locc,
-            Index* __restrict locr);
+            Index* __restrict locr, bool& nonfinite);
 
 template <bool kGrow>
 void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restrict c, Index lena,
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, double* __restrict a, Index* __restrict indc, Index* __restrict indr,
             Index* __restrict p, const Index* __restrict q, Index* __restrict lenr,
-            Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g);
+            Index* __restrict locc, Index* __restrict locr, Index& inform, bool& nonfinite,
+            Growth* g);
 
 // Boundary validation (lusol_check.cpp). Each throws std::invalid_argument.
 void check_lu1fac_args(Index m, Index n, Index nelem, Index lena, const Index* luparm,

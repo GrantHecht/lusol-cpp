@@ -45,6 +45,9 @@ using std::abs;
 //              (diag much bigger than vnorm).
 //        =  7  if the update was not completed (lack of storage).
 //        =  8  if jrep is not between 0 and n-1.
+//        = 12  if a NaN or Inf arose (the new column, or an entry the update
+//              computed, overflowed): the factors are not usable. Not in the
+//              reference, which returns -1..2 with the NaN or Inf in L or U.
 template <bool kGrow>
 void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __restrict v_,
               double* __restrict w, Index lena, Index* __restrict luparm, double* __restrict parmlu,
@@ -53,6 +56,7 @@ void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __
               Index* __restrict lenr, Index* __restrict locc, Index* __restrict locr, Index& inform,
               double& diag, double& vnorm, Growth* g) {
   bool singlr = false;
+  bool nonfinite = false;  // (not in the reference: see inform 12)
   Index iw = 0, j1 = 0, jsing = 0, klast = 0, krep = 0, l1 = 0, lenL = 0, lenU = 0;
   Index lrow = 0, nrank = 0, nrank0 = 0;
   double Utol1 = 0, Utol2 = 0;
@@ -99,7 +103,7 @@ void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __
     // row  p[klast]  will contain the last nonzero in pivotal order.
     // Note that  klast  will be in the range  -1 .. nrank-1.
     detail::lu7add<kGrow>(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indr, p,
-                          lenr, locr, inform, klast, vnorm, g);
+                          lenr, locr, inform, klast, vnorm, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
   }
@@ -132,7 +136,7 @@ void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __
     // Eliminate any "c"s (in either case).
     // Row p[nrank] may end up containing one nonzero.
     detail::lu7elm<kGrow>(m, n, jrep, v_, lena, luparm, parmlu, lenL, lenU, lrow, nrank, a, indc,
-                          indr, p, q, lenr, locc, locr, inform, diag, g);
+                          indr, p, q, lenr, locc, locr, inform, diag, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
 
@@ -201,7 +205,7 @@ void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __
     detail::lu7cyc(krep, std::min(klast, n - 1), q);
 
     detail::lu7for<kGrow>(m, n, krep, klast, lena, luparm, parmlu, lenL, lenU, lrow, a, indc, indr,
-                          p, q, lenr, locc, locr, inform, diag, g);
+                          p, q, lenr, locc, locr, inform, diag, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
     krep = klast;
@@ -237,7 +241,7 @@ void lu8rpc_t(Index mode1, Index mode2, Index m, Index n, Index jrep, double* __
     detail::lu7cyc(krep, n - 1, q);
 
     detail::lu7for<kGrow>(m, n, krep, nrank - 1, lena, luparm, parmlu, lenL, lenU, lrow, a, indc,
-                          indr, p, q, lenr, locc, locr, inform, diag, g);
+                          indr, p, q, lenr, locc, locr, inform, diag, nonfinite, g);
     reload_storage<kGrow>(g, a, indc, indr, lena);
     if (inform == 7) goto L970;
   }
@@ -283,6 +287,7 @@ L980:
   // Exit.
 L990:
   (void)w;
+  if (nonfinite) inform = 12;
   luparm[9] = inform;
   luparm[14] = luparm[14] + 1;
   luparm[15] = nrank;

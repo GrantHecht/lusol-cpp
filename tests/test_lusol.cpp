@@ -800,20 +800,22 @@ void test_lu7asv_fill_at_end() {
     indc[static_cast<size_t>(29 + k)] = -1;
     locc[static_cast<size_t>(1 + k)] = 29 + k;
   }
+  bool nonfinite = false;
   lusol::detail::lu7asv(m, n, 0, 3, 29, 31, 0, 1.0, lena, luparm.data(), parmlu.data(), lenU,
                         lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
-                        locr.data());
+                        locr.data(), nonfinite);
   check(lenr[0] == 4 && locr[0] + lenr[0] - 1 <= lrow, "lu7asv: row 0 ends within lrow");
   for (auto& x : indc) x = -1;
   lusol::detail::lu7asv(m, n, 1, 3, 29, 31, 1, -1.0, lena, luparm.data(), parmlu.data(), lenU,
                         lrow, a.data(), indc.data(), indr.data(), lenr.data(), locc.data(),
-                        locr.data());
+                        locr.data(), nonfinite);
   double row0[4] = {0, 0, 0, 0};
   for (Index l = locr[0]; l < locr[0] + lenr[0]; ++l)
     row0[indr[static_cast<size_t>(l)]] += a[static_cast<size_t>(l)];
   check(row0[0] == 1 && row0[1] == 2 && row0[2] == 3 && row0[3] == 4,
         "lu7asv: row 0 intact after row 1 is moved to the end");
   check(lenU == 7, "lu7asv: lenU");
+  check(!nonfinite, "lu7asv: finite entries are not reported as NaN or Inf");
 }
 
 // Tall matrix at full column rank: replacing a column with one that has

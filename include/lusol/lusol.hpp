@@ -168,6 +168,11 @@ enum class [[nodiscard]] FactorStatus : std::uint8_t {
   kNonFiniteInput,   // an entry is NaN or Inf; no factors
   kNoDiagonalPivot,  // Pivoting::kSymmetric found no acceptable diagonal pivot; no factors
   kOutOfStorage,     // StorageOptions::max_length reached; no factors
+  kNonFiniteFactors,  // the input is finite, but the elimination overflowed: an entry of L
+                      //   or U would be Inf or NaN; no factors. The matrix has entries near
+                      //   the largest double (or tiny pivots): scale it and factorize again.
+                      //   With kSymmetric this takes precedence over kNoDiagonalPivot when
+                      //   an overflowed value is left among the entries not yet eliminated.
 };
 
 enum class [[nodiscard]] UpdateStatus : std::uint8_t {
@@ -184,8 +189,18 @@ enum class [[nodiscard]] UpdateStatus : std::uint8_t {
                     //   the update count and the advice are exactly as before the call and
                     //   remain usable, and an LSolvedColumn made from them stays valid.
                     //   (The status factorize uses for such input; there the factors are
-                    //   lost, here the old ones are kept.) Not checked: values that turn
-                    //   non-finite by overflow inside the update.
+                    //   lost, here the old ones are kept.) Values that turn non-finite
+                    //   by overflow inside the update are reported as kNonFiniteFactors.
+  kNonFiniteFactors,  // the data is finite, but the update overflowed: an entry of L or U
+                      //   would be Inf or NaN. As for kOutOfStorage, the object holds no
+                      //   factors (copy the object first to be able to go back): factorize
+                      //   the updated matrix, scaled if its entries are near the largest
+                      //   double.
+  kRefactorize,  // replace_column on factors with rank() < min(rows, cols): LUSOL's update
+                 //   could not keep U triangular in the pivot order (a row of U lost its
+                 //   diagonal), so its rank and solves would be wrong. The object holds no
+                 //   factors, as for kNonFiniteFactors: factorize the new matrix. (LUSOL
+                 //   continues there with a wrong rank; see the README.)
 };
 
 struct [[nodiscard]] UpdateResult {
@@ -272,6 +287,12 @@ struct LEntry {
 };
 
 // One row of U: U(row, column) = diagonal, U(row, columns[t]) = values[t].
+// For position k, row is row_order()[k]; column and diagonal are the entry
+// LUSOL stores first in the row, its diagonal, and columns/values the other
+// entries of the row; column is column_order()[k]. (Defensive: a row that
+// holds no entries would be returned with diagonal 0, empty spans and column =
+// column_order()[k]. replace_column returns UpdateStatus::kRefactorize rather
+// than leave such a row, or a row not led by its pivot column.)
 struct URow {
   Index row;
   Index column;
@@ -365,7 +386,7 @@ class Factorization {
   // column_order() or u_row()): if that throws std::invalid_argument, nothing
   // has started and the object is exactly as before the call, old factors
   // included. From then on the old factors are gone: kNonFiniteInput,
-  // kNoDiagonalPivot, kOutOfStorage, and any exception thrown later (a
+  // kNoDiagonalPivot, kOutOfStorage, kNonFiniteFactors, and any exception thrown later (a
   // duplicate (row, column) entry, which lu1fac finds, is reported as
   // std::invalid_argument but is such a later failure; std::bad_alloc) leave
   // the object without factors, otherwise valid. An attempt that runs out of
@@ -476,9 +497,13 @@ class Factorization {
   // example) throws std::invalid_argument, and non-finite data returns
   // UpdateStatus::kNonFiniteInput with the factors untouched. Storage grows
   // inside the update when needed (StorageOptions); the result does not depend
-  // on it. On kOutOfStorage, and if std::bad_alloc is thrown, the object holds
-  // no factors (copy the object first to be able to go back).
-  // Column j := a (m), or := the column whose L^{-1} a is `spike`.
+  // on it. On kOutOfStorage, kNonFiniteFactors and kRefactorize, and if
+  // std::bad_alloc is thrown, the object holds no factors (copy the object
+  // first to be able to go back).
+  // Column j := a (m), or := the column whose L^{-1} a is `spike`. On factors
+  // with rank() < min(rows(), cols()) the result is checked (O(rank())): every
+  // row of U within the rank must still store its diagonal first, in its pivot
+  // column; else kRefactorize. At full rank the check is skipped (it cannot fail).
   UpdateResult replace_column(Index j, std::span<const double> a);
   UpdateResult replace_column(Index j, const LSolvedColumn& spike);
   // Append a as column n; cols() grows by one.
@@ -507,7 +532,7 @@ class Factorization {
 
   // ---- Read access to the factors (needs has_factors()) ---------------------
   // Spans stay valid until the next non-const call.
-  double pivot(Index k) const;            // U_kk, k < rank()
+  double pivot(Index k) const;            // u_row(k).diagonal, k < rank()
   Index l_size() const noexcept;          // number of LEntry
   Index l_initial_size() const noexcept;  // of which from the factorization
   LEntry l_entry(Index t) const;          // t < l_size()

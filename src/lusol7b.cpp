@@ -31,13 +31,17 @@ using std::abs;
 //    initialized in the locations corresponding to  w  to some value
 //    other than the input parameter  marker.
 //
+// nonfinite is set if an entry it computes is NaN or Inf (not in the
+// reference; such an entry is never deleted as small, so it is in row iv at
+// the end, where the row is checked once).
+//
 // -- Feb 1985: Last  F66 version.
 // 10 May 1988: First F77 version.
 void lu7asv(Index m, Index n, Index iv, Index lenw, Index lw1, Index lw2, Index marker,
             double wmult, Index lena, Index* __restrict luparm, double* __restrict parmlu,
             Index& lenU, Index& lrow, double* __restrict a, Index* __restrict indc,
             Index* __restrict indr, Index* __restrict lenr, const Index* __restrict locc,
-            Index* __restrict locr) {
+            Index* __restrict locr, bool& nonfinite) {
   (void)m;
   (void)n;
   (void)lena;
@@ -148,6 +152,7 @@ L500:
   lenr[iv] = lenv;
   lenU = lenU + lenv;
   if (atend) lrow = last;
+  if (!all_finite(&a[lv1], lenv)) nonfinite = true;
 }
 
 // Port of lusol7b.f: lu7bak.
@@ -180,7 +185,8 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
             Index* __restrict luparm, double* __restrict parmlu, Index& lenL, Index& lenU,
             Index& lrow, double* __restrict a, Index* __restrict indc, Index* __restrict indr,
             Index* __restrict ip, const Index* __restrict iq, Index* __restrict lenr,
-            Index* __restrict locc, Index* __restrict locr, Index& inform, Growth* g) {
+            Index* __restrict locc, Index* __restrict locr, Index& inform, bool& nonfinite,
+            Growth* g) {
   bool cmprss = false, first = false, swap = false;
   Index i = 0, ilast = 0, iv = 0, iw = 0, jdiag = 0, jw = 0, k = 0, l = 0, lenv = 0;
   Index lenw = 0, lfree = 0, lv1 = 0, lv2 = 0, lw = 0, lw1 = 0, lw2 = 0, minfre = 0;
@@ -301,6 +307,7 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
   L300:
     first = false;
     wmult = -cv / cw;
+    if (!is_finite(wmult)) nonfinite = true;  // (not in the reference)
     a[lfree] = wmult;
     indr[lfree] = iw;
     indc[lfree] = iv;
@@ -312,7 +319,7 @@ void lu7bak(Index m, Index n, Index kfirst, Index klast, const double* __restric
     // ---------------------------------------------------------------
     if (lenw > 0) {
       lu7asv(m, n, iv, lenw, lw1, lw2, k, wmult, lena, luparm, parmlu, lenU, lrow, a, indc,
-             indr, lenr, locc, locr);
+             indr, lenr, locc, locr, nonfinite);
     }
 
     // ---------------------------------------------------------------
@@ -369,11 +376,11 @@ template void lu7bak<false>(Index, Index, Index, Index, const double* __restrict
                             Index* __restrict, double* __restrict, Index&, Index&, Index&,
                             double* __restrict, Index* __restrict, Index* __restrict,
                             Index* __restrict, const Index* __restrict, Index* __restrict,
-                            Index* __restrict, Index* __restrict, Index&, Growth*);
+                            Index* __restrict, Index* __restrict, Index&, bool&, Growth*);
 template void lu7bak<true>(Index, Index, Index, Index, const double* __restrict, Index,
                            Index* __restrict, double* __restrict, Index&, Index&, Index&,
                            double* __restrict, Index* __restrict, Index* __restrict,
                            Index* __restrict, const Index* __restrict, Index* __restrict,
-                           Index* __restrict, Index* __restrict, Index&, Growth*);
+                           Index* __restrict, Index* __restrict, Index&, bool&, Growth*);
 
 }  // namespace lusol::detail
