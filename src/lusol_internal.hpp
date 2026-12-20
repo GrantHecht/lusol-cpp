@@ -45,6 +45,17 @@ inline bool all_finite(const double* __restrict x, Index len) noexcept {
   return ok;
 }
 
+// Marks a routine that runs only on an error path: kept out of line (and, for
+// GCC and Clang, placed with the cold code) so that it does not change the code
+// generated for the routine that calls it.
+#if defined(__GNUC__) || defined(__clang__)
+#define LUSOL_COLD __attribute__((noinline, cold))
+#elif defined(_MSC_VER)
+#define LUSOL_COLD __declspec(noinline)
+#else
+#define LUSOL_COLD
+#endif
+
 // Placed before a loop over one row of U (typically one to a few entries):
 // keeps Clang from unrolling it. The library is built with -ffp-contract=off,
 // and then Clang unrolls such a loop four-fold with a remainder prologue,
@@ -155,12 +166,13 @@ inline void reload_storage(const Growth* g, PA& a, PC& indc, PR& indr, Index& le
 
 // Declarations of the internal routines (definitions in lusol1/6/7/7b.cpp).
 //
-// nonfinite (lu1ful, lu1DPP, lu1DCP and the update utilities lu7add, lu7elm,
-// lu7for, lu7asv, lu7bak): not in the reference. Set to true (never reset)
-// when a NaN or Inf is found among the values the routine stores in L or U, or
-// in the dense matrix it factorizes. lu1DPP and lu1DCP stop at once (their
-// pivot search cannot continue); the update utilities finish as in LUSOL, and
-// the lu8 routines then return inform 12. See README, Differences from LUSOL.
+// Not in the reference: lu1ful, lu1DPP and lu1DCP return false when they
+// find a NaN or Inf in the dense matrix they factorize (lu1DPP and lu1DCP stop
+// at once: their pivot search cannot continue), else true. nonfinite (the
+// update utilities lu7add, lu7elm, lu7for, lu7asv, lu7bak) is set to true
+// (never reset) when a NaN or Inf is found among the values the routine stores
+// in L or U; they finish as in LUSOL, and the lu8 routines then return inform
+// 12. See README, Differences from LUSOL.
 
 void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
             double* __restrict parmlu, double* __restrict a, Index* __restrict indc,
@@ -266,19 +278,18 @@ void lu1slk(Index m, Index n, Index lena, const Index* __restrict q,
             const Index* __restrict indc, const Index* __restrict locc, Index& nslack,
             double* __restrict w);
 
-void lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
+bool lu1ful(Index m, Index n, Index lena, Index lenD, Index lu1, bool TPP, Index mleft,
             Index nleft, Index nrank, Index nrowu, Index& lenL, Index& lenU, Index& nsing,
             bool keepLU, double small, double* a, double* d,
             Index* __restrict indc, Index* __restrict indr, Index* __restrict p,
             Index* __restrict q, Index* __restrict lenc, Index* __restrict lenr,
-            Index* __restrict locc, Index* __restrict ipinv, Index* __restrict ipvt,
-            bool& nonfinite);
+            Index* __restrict locc, Index* __restrict ipinv, Index* __restrict ipvt);
 
-void lu1DPP(double* __restrict a, Index lda, Index m, Index n, double small, Index& nsing,
-            Index* __restrict ipvt, Index* __restrict q, bool& nonfinite);
+bool lu1DPP(double* __restrict a, Index lda, Index m, Index n, double small, Index& nsing,
+            Index* __restrict ipvt, Index* __restrict q);
 
-void lu1DCP(double* __restrict a, Index lda, Index m, Index n, double small, Index& nsing,
-            Index* __restrict ipvt, Index* __restrict q, bool& nonfinite);
+bool lu1DCP(double* __restrict a, Index lda, Index m, Index n, double small, Index& nsing,
+            Index* __restrict ipvt, Index* __restrict q);
 
 Index jdamax(Index n, const double* __restrict x, Index incx);
 
