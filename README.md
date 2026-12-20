@@ -549,13 +549,29 @@ to about 10 % differently depending on where the operating system and linker
 place it, and the ratios averaged over the three placements; three LP bases
 of order 50000, the heavy-fill matrix and `memplus`, each with both pivoting
 rules, 10 cases): with Clang the geometric mean of this version / the version before
-is @CLANG_GM@ (cases @CLANG_MIN@ to @CLANG_MAX@), with GCC @GCC_GM@ (cases
-@GCC_MIN@ to @GCC_MAX@). An earlier measurement of all routines on 38 cases,
+is 1.016 (cases 0.944 to 1.063), with GCC 0.999 (cases
+0.987 to 1.023). An earlier measurement of all routines on 38 cases,
 with a previous revision of these checks (the solve and update routines were
 the same as now), gave with GCC 1.002 (solve) and 1.001 (update) and with
 Clang 1.018 (solve) and 1.004 (update); the solve routines are not changed
 by these checks, so the Clang solve difference cannot come from work done;
 code placement is the likely cause.
+
+The Clang factorization cases above 1.05 are three LP bases of order 50000
+with threshold partial pivoting. Both versions execute the same instructions
+there (within 0.2 %), the same branches, branch mispredictions and
+data-cache misses, and about 80 % of the time of the elimination routine goes
+to one 44-byte loop (the search for slack columns) whose instructions are
+identical in the two versions; only the instruction-cache and micro-op-cache
+misses in that loop differ. Aligning all loops to 32 or to 64 bytes brings
+these three cases to 1.000 to 1.008: of the six binaries timed (two
+versions, three alignments) only the unaligned version after is slow, so
+the excess comes from where the linker placed that loop, not from the checks. The case below 1
+(heavy-fill matrix, rook pivoting, 0.94 here and 0.97 with aligned loops) is
+a real, if accidental, difference in generated code: in the column-maximum
+search of the dense-stage pivoting routine the version before keeps the loop
+bound in memory and the version after in a register, which removes one load
+per iteration.
 
 The class `lusol::Factorization` adds checks of its own (sizes, finiteness
 of the input, overlap of vectors). Against the routines it calls, in the same
