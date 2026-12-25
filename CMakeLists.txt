@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(lusol-cpp
-  VERSION 0.3.0
+  VERSION 0.3.1
   DESCRIPTION "C++ port of LUSOL, the sparse LU factorization package (MIT OR BSD-3-Clause)"
   HOMEPAGE_URL "https://github.com/GrantHecht/lusol-cpp"
   LANGUAGES CXX)
