@@ -5,8 +5,14 @@
 #ifndef LUSOL_FACTORIZATION_IMPL_HPP
 #define LUSOL_FACTORIZATION_IMPL_HPP
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "lusol/lusol.hpp"
@@ -18,6 +24,66 @@ namespace detail {
 // A process-wide counter: every change of an object's factors takes a new
 // value, so an LSolvedColumn can tell which factors it belongs to.
 std::uint64_t next_stamp() noexcept;
+
+// An array whose entries have no value until one is written. A factorization
+// asks for a few times more storage than most matrices need, and to clear it
+// would cost more than to factorize a small one. LUSOL reads no entry that it
+// has not written: where asserts are on, a new array holds NaN, or an index far
+// out of range, so that such a read shows.
+template <class T>
+class Storage {
+  static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>);
+
+ public:
+  using value_type = T;
+  Storage() = default;
+  explicit Storage(std::size_t n) : p_(allocate(n)), n_(n) {
+#ifndef NDEBUG
+    std::fill(begin(), end(),
+              std::is_floating_point_v<T> ? std::numeric_limits<T>::quiet_NaN()
+                                          : static_cast<T>(std::numeric_limits<T>::min() / 16));
+#endif
+  }
+  // Bytes, since not every entry has a value.
+  Storage(const Storage& o) : p_(allocate(o.n_)), n_(o.n_) {
+    if (n_ != 0) std::memcpy(p_, o.p_, n_ * sizeof(T));
+  }
+  Storage(Storage&& o) noexcept : p_(std::exchange(o.p_, nullptr)), n_(std::exchange(o.n_, 0)) {}
+  Storage& operator=(Storage o) noexcept {
+    swap(o);
+    return *this;
+  }
+  ~Storage() {
+    if (p_ != nullptr) std::allocator<T>().deallocate(p_, n_);
+  }
+
+  void swap(Storage& o) noexcept {
+    std::swap(p_, o.p_);
+    std::swap(n_, o.n_);
+  }
+  std::size_t size() const noexcept { return n_; }
+  T* data() noexcept { return p_; }
+  const T* data() const noexcept { return p_; }
+  T* begin() noexcept { return p_; }
+  T* end() noexcept { return p_ + n_; }
+  const T* begin() const noexcept { return p_; }
+  const T* end() const noexcept { return p_ + n_; }
+  T& operator[](std::size_t i) noexcept { return p_[i]; }
+  const T& operator[](std::size_t i) const noexcept { return p_[i]; }
+
+ private:
+  static T* allocate(std::size_t n) { return n != 0 ? std::allocator<T>().allocate(n) : nullptr; }
+
+  T* p_ = nullptr;
+  std::size_t n_ = 0;
+};
+
+// Copies [first, last) of a Storage to `to` (the ranges may overlap), as bytes:
+// not every entry has a value.
+template <class T>
+void copy_entries(const T* first, const T* last, T* to) noexcept {
+  if (first != last) std::memmove(to, first, static_cast<std::size_t>(last - first) * sizeof(T));
+}
 }  // namespace detail
 
 struct Factorization::Impl {
@@ -33,8 +99,8 @@ struct Factorization::Impl {
   std::int64_t lena = 0;  // the length LUSOL works with (a.size() is the capacity)
   std::array<Index, 30> luparm{};
   std::array<double, 30> parmlu{};
-  std::vector<double> a;
-  std::vector<Index> indc, indr;
+  detail::Storage<double> a;
+  detail::Storage<Index> indc, indr;
   std::vector<Index> p, q, lenc, lenr, locc, locr, iploc, iqloc, ipinv, iqinv;
   std::vector<double> w;         // lu1fac's w: column flags of the factorization
   std::vector<double> ws1, ws2, ws3;  // workspace of the non-const members

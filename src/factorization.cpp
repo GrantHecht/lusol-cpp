@@ -132,11 +132,11 @@ void Factorization::Impl::ensure_dims(Index mm, Index nn) {
 void Factorization::Impl::ensure_storage(std::int64_t len) {
   if (static_cast<std::int64_t>(a.size()) >= len) return;
   // All three or none (strong guarantee on std::bad_alloc).
-  std::vector<double> a2(static_cast<std::size_t>(len));
-  std::vector<Index> c2(static_cast<std::size_t>(len)), r2(static_cast<std::size_t>(len));
-  std::copy(a.begin(), a.end(), a2.begin());
-  std::copy(indc.begin(), indc.end(), c2.begin());
-  std::copy(indr.begin(), indr.end(), r2.begin());
+  detail::Storage<double> a2(static_cast<std::size_t>(len));
+  detail::Storage<Index> c2(static_cast<std::size_t>(len)), r2(static_cast<std::size_t>(len));
+  detail::copy_entries(a.begin(), a.end(), a2.begin());
+  detail::copy_entries(indc.begin(), indc.end(), c2.begin());
+  detail::copy_entries(indr.begin(), indr.end(), r2.begin());
   a.swap(a2);
   indc.swap(c2);
   indr.swap(r2);
@@ -822,19 +822,23 @@ bool Factorization::Impl::grow(detail::Growth& g, Index tail, Index need, int si
   const std::int64_t delta = next - old_len;
   if (static_cast<std::int64_t>(s.a.size()) >= next) {
     // Room in the allocation: move the tail within the arrays.
-    std::copy_backward(s.a.begin() + tail, s.a.begin() + old_len, s.a.begin() + next);
-    std::copy_backward(s.indc.begin() + tail, s.indc.begin() + old_len, s.indc.begin() + next);
-    std::copy_backward(s.indr.begin() + tail, s.indr.begin() + old_len, s.indr.begin() + next);
+    detail::copy_entries(s.a.begin() + tail, s.a.begin() + old_len, s.a.begin() + tail + delta);
+    detail::copy_entries(s.indc.begin() + tail, s.indc.begin() + old_len,
+                         s.indc.begin() + tail + delta);
+    detail::copy_entries(s.indr.begin() + tail, s.indr.begin() + old_len,
+                         s.indr.begin() + tail + delta);
   } else {
     // All three arrays or none (std::bad_alloc leaves the old ones).
-    std::vector<double> a2(static_cast<std::size_t>(next));
-    std::vector<Index> c2(static_cast<std::size_t>(next)), r2(static_cast<std::size_t>(next));
-    std::copy(s.a.begin(), s.a.begin() + tail, a2.begin());
-    std::copy(s.indc.begin(), s.indc.begin() + tail, c2.begin());
-    std::copy(s.indr.begin(), s.indr.begin() + tail, r2.begin());
-    std::copy(s.a.begin() + tail, s.a.begin() + old_len, a2.begin() + tail + delta);
-    std::copy(s.indc.begin() + tail, s.indc.begin() + old_len, c2.begin() + tail + delta);
-    std::copy(s.indr.begin() + tail, s.indr.begin() + old_len, r2.begin() + tail + delta);
+    detail::Storage<double> a2(static_cast<std::size_t>(next));
+    detail::Storage<Index> c2(static_cast<std::size_t>(next)), r2(static_cast<std::size_t>(next));
+    detail::copy_entries(s.a.begin(), s.a.begin() + tail, a2.begin());
+    detail::copy_entries(s.indc.begin(), s.indc.begin() + tail, c2.begin());
+    detail::copy_entries(s.indr.begin(), s.indr.begin() + tail, r2.begin());
+    detail::copy_entries(s.a.begin() + tail, s.a.begin() + old_len, a2.begin() + tail + delta);
+    detail::copy_entries(s.indc.begin() + tail, s.indc.begin() + old_len,
+                         c2.begin() + tail + delta);
+    detail::copy_entries(s.indr.begin() + tail, s.indr.begin() + old_len,
+                         r2.begin() + tail + delta);
     s.a.swap(a2);
     s.indc.swap(c2);
     s.indr.swap(r2);
