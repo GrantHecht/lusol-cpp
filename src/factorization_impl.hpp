@@ -48,8 +48,7 @@ class Storage {
   Storage(const Storage& o) : p_(allocate(o.n_)), n_(o.n_) {
     if (n_ != 0) std::memcpy(p_, o.p_, n_ * sizeof(T));
   }
-  Storage(Storage&& o) noexcept
-      : p_(std::exchange(o.p_, nullptr)), n_(std::exchange(o.n_, 0)) {}
+  Storage(Storage&& o) noexcept : p_(std::exchange(o.p_, nullptr)), n_(std::exchange(o.n_, 0)) {}
   Storage& operator=(Storage o) noexcept {
     swap(o);
     return *this;
@@ -73,13 +72,18 @@ class Storage {
   const T& operator[](std::size_t i) const noexcept { return p_[i]; }
 
  private:
-  static T* allocate(std::size_t n) {
-    return n != 0 ? std::allocator<T>().allocate(n) : nullptr;
-  }
+  static T* allocate(std::size_t n) { return n != 0 ? std::allocator<T>().allocate(n) : nullptr; }
 
   T* p_ = nullptr;
   std::size_t n_ = 0;
 };
+
+// Copies [first, last) of a Storage to `to` (the ranges may overlap), as bytes:
+// not every entry has a value.
+template <class T>
+void copy_entries(const T* first, const T* last, T* to) noexcept {
+  if (first != last) std::memmove(to, first, static_cast<std::size_t>(last - first) * sizeof(T));
+}
 }  // namespace detail
 
 struct Factorization::Impl {
