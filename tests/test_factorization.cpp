@@ -1766,8 +1766,8 @@ void test_refactorization_advice() {
   check(g.refactorization_advice().has(R::kUnstableUpdate), "kUnstableUpdate after kUnstable");
   (void)g.factorize(I.csc());
   check(!g.refactorization_advice().due(), "and cleared by factorize");
-  check(lusol::kVersionMajor == 0 && lusol::kVersionMinor == 3 && lusol::kVersionPatch == 0,
-        "version 0.3.0");
+  check(lusol::kVersionMajor == 0 && lusol::kVersionMinor == 3 && lusol::kVersionPatch == 1,
+        "version 0.3.1");
 }
 
 // ---------------------------------------------------------------------------

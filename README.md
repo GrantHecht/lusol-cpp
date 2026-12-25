@@ -595,6 +595,18 @@ pivoting rule, not from the port.
 
 ## Release notes
 
+### 0.3.1
+
+Faster factorizations of small matrices on new objects. The interface is
+unchanged, and factors, statuses and statistics are bitwise as in 0.3.0.
+
+* **Storage**: new storage for `L` and `U` is no longer cleared (three arrays
+  of at least 10000 entries). As in LUSOL, an entry has no value until it is
+  written. In builds with asserts on, new storage is filled with NaN and with
+  indices far out of range, so that a read of an unwritten entry shows.
+* A storage length too large to be allocated at all now throws
+  `std::bad_alloc` (or a class derived from it), not `std::length_error`.
+
 ### 0.3.0
 
 NaN and Inf that arise inside a factorization or an update from finite data
