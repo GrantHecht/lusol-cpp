@@ -129,14 +129,16 @@ void Factorization::Impl::ensure_dims(Index mm, Index nn) {
   grow(ws3, std::max(mm, nn) + 1);
 }
 
-void Factorization::Impl::ensure_storage(std::int64_t len) {
+void Factorization::Impl::ensure_storage(std::int64_t len, bool keep) {
   if (static_cast<std::int64_t>(a.size()) >= len) return;
   // All three or none (strong guarantee on std::bad_alloc).
   detail::Storage<double> a2(static_cast<std::size_t>(len));
   detail::Storage<Index> c2(static_cast<std::size_t>(len)), r2(static_cast<std::size_t>(len));
-  detail::copy_entries(a.begin(), a.end(), a2.begin());
-  detail::copy_entries(indc.begin(), indc.end(), c2.begin());
-  detail::copy_entries(indr.begin(), indr.end(), r2.begin());
+  if (keep) {
+    detail::copy_entries(a.begin(), a.end(), a2.begin());
+    detail::copy_entries(indc.begin(), indc.end(), c2.begin());
+    detail::copy_entries(indr.begin(), indr.end(), r2.begin());
+  }
   a.swap(a2);
   indc.swap(c2);
   indr.swap(r2);
@@ -234,7 +236,8 @@ FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fi
   if (cap > 0) len = std::min(len, cap);
   for (;;) {
     if (len < least) return FactorStatus::kOutOfStorage;
-    ensure_storage(len);
+    // What the arrays hold is not needed: fill() and lu1fac write anew.
+    ensure_storage(len, false);
     fill();
     load_parameters();
     Index inform = 0;
@@ -323,7 +326,7 @@ void Factorization::set_options(const Options& options) {
 void Factorization::reserve(Index rows, Index cols, std::int64_t storage_length) {
   if (rows < 0 || cols < 0 || storage_length < 0) bad("reserve: negative size");
   impl_->ensure_dims(rows, cols);
-  impl_->ensure_storage(storage_length);
+  impl_->ensure_storage(storage_length, true);
 }
 
 // ---------------------------------------------------------------------------
