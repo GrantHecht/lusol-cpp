@@ -251,7 +251,9 @@ FactorStatus Factorization::Impl::run(Index mm, Index nn, std::int64_t nelem, Fi
       case 0:
       case 1:
         state = opt.keep_factors ? State::kFactors : State::kOrderOnly;
-        fill0 = luparm[22] + (opt.keep_factors ? u_count() : luparm[23]);
+        // After lu1fac its count of the entries of U is exact (it falls
+        // short only after updates), so the rows need not be counted.
+        fill0 = luparm[22] + luparm[23];
         return full_rank() ? FactorStatus::kOk : FactorStatus::kSingular;
       case 7: {
         if (cap > 0 && len >= cap) return FactorStatus::kOutOfStorage;
