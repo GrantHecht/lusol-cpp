@@ -112,7 +112,8 @@ struct Factorization::Impl {
   std::array<Index, detail::kGrowthSites + 1> site_growths{};
 
   void ensure_dims(Index mm, Index nn);
-  void ensure_storage(std::int64_t len);
+  // Arrays of at least len entries; keep = false: their contents are not carried over.
+  void ensure_storage(std::int64_t len, bool keep);
   void load_parameters();
   void forget() noexcept;
   // Does [ptr, ptr + bytes) share an address with any array of this object?

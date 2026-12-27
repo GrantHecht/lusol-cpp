@@ -387,6 +387,7 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
   Index Hlen = 0, Hlenin = 0, hops = 0, h = 0, i = 0, ibest = 0, ilast = 0, j = 0;
   Index jbest = 0, jlast = 0, lPiv = 0, k = 0, kbest = 0, kk = 0, kslack = 0, l = 0;
   Index last = 0, lc = 0, lc1 = 0, lcol = 0, lD = 0, ldiagU = 0, lenD = 0, leni = 0;
+  Index lq_slack = -1;  // position in q of the last slack accepted
   Index lenj = 0, lfile = 0, lfirst = 0, lfree = 0, limit = 0, ll = 0, ll1 = 0, lpivc = 0;
   Index lpivc1 = 0, lpivc2 = 0, lpivr = 0, lpivr1 = 0, lpivr2 = 0, lq = 0, lq1 = 0;
   Index lq2 = 0, lr = 0, lr1 = 0, lrow = 0, ls = 0, lsave = 0, lu = 0, lu1 = 0, mark = 0;
@@ -544,9 +545,16 @@ void lu1fad(Index m, Index n, Index nelem, Index lena, Index* __restrict luparm,
 
       // 12 Dec 2015: Grab cols of length 1 that are slacks.
       if (kslack < nslack) {
-        for (lq = lq1; lq <= lq2; ++lq) {
+        // The search resumes after the last slack accepted (lusol.f90 starts
+        // at lq1 each time). The slack found is the same: removing the pivot
+        // column moves the column then at lq1, which the search had passed
+        // over, into its place, and lu1pq2 moves other columns only to higher
+        // positions or appends them, so no column below that position is a
+        // slack still to be pivoted.
+        for (lq = max(lq1, lq_slack + 1); lq <= lq2; ++lq) {
           j = q[lq];
           if (w[j] > kZero) {  // Accept a slack
+            lq_slack = lq;
             kslack = kslack + 1;
             jbest = j;
             lc = locc[jbest];
