@@ -480,8 +480,9 @@ C++ interface) are complete.**
 
 Timings against the reference Fortran LUSOL (`e35b66d`, with the corrections
 listed under [Differences from LUSOL](#differences-from-lusol) applied to it),
-for the routines (`lusol::raw`) as of this version. The comparison harness is
-not part of this repository; it was run outside it.
+for the routines (`lusol::raw`) as of 0.3.0. The comparison harness is
+not part of this repository; it was run outside it. For what changed since,
+see the [release notes](#release-notes).
 
 Setup: AMD Ryzen 7 5800X3D, Linux, GCC 16.2.1 and Clang 22.1.8 for the C++,
 GFortran 16.2.1 for the reference; Release, `-O3 -DNDEBUG` (Fortran `-O3`),
@@ -566,7 +567,8 @@ identical in the two versions; only the instruction-cache and micro-op-cache
 misses in that loop differ. Aligning all loops to 32 or to 64 bytes brings
 these three cases to 1.000 to 1.008: of the six binaries timed (two
 versions, three alignments) only the unaligned version after is slow, so
-the excess comes from where the linker placed that loop, not from the checks. The case below 1
+the excess comes from where the linker placed that loop, not from the checks. (This
+is about 0.3.0; since 0.3.2 that search does much less work.) The case below 1
 (heavy-fill matrix, rook pivoting, 0.94 here and 0.97 with aligned loops) is
 a real, if accidental, difference in generated code: in the column-maximum
 search of the dense-stage pivoting routine the version before keeps the loop
@@ -594,6 +596,26 @@ factors and solves bit for bit, so these come from the matrices and the
 pivoting rule, not from the port.
 
 ## Release notes
+
+### 0.3.2
+
+Less work in three places. The interface is unchanged, and factors,
+permutations, statuses and statistics are bitwise as in 0.3.1.
+
+* **Factorization**: the search for slack columns in the triangular part of
+  the basis resumes after the last one it found, instead of starting each time
+  at the first column with one entry. This matters for large bases with many
+  slack columns. On three generated bases of the linear programming kind of
+  order 50000 with threshold partial pivoting, a factorization runs 15 to 16 %
+  of the user-space instructions of 0.3.1 with Clang (20 to 22 % with GCC) and
+  took about 0.43 of the time with Clang; with rook pivoting it runs 80 to
+  85 % of the instructions, and at order 10000 with threshold partial
+  pivoting 35 to 37 % (Clang). Where there are few slack columns, or they
+  come first, nothing is gained.
+* **`Factorization`**: when a new factorization needs more storage, the old
+  contents are no longer copied into it, and the number of entries of `U`
+  after a factorization is taken from the factorization's own count instead of
+  being summed over the rows. Both save well under 1 %.
 
 ### 0.3.1
 
